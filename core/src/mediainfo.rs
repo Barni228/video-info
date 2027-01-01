@@ -11,6 +11,7 @@ use std::path::Path;
 use serde::Deserialize;
 use serde_json::{Map, Value};
 
+use crate::encoder::{self, Settings};
 use crate::file_kind::{self, FileKind};
 
 /// Why an analysis didn't produce a report.
@@ -490,6 +491,49 @@ impl Track {
 
     pub fn title(&self) -> Option<&str> {
         self.text("Title")
+    }
+
+    /// The program that put the file together, e.g. `"HandBrake 1.9.0"`.
+    pub fn application(&self) -> Option<String> {
+        self.text("Encoded_Application_String")
+            .or(self.text("Encoded_Library_String"))
+            .map(encoder::friendly_name)
+    }
+
+    /// The phone or camera that recorded the file, with its system if that
+    /// is known: `"Apple iPhone 15 Pro (Apple iOS 18.1)"`.
+    pub fn device(&self) -> Option<String> {
+        let device = self.text("Encoded_Hardware_String")?;
+        Some(match self.text("Encoded_OperatingSystem_String") {
+            Some(system) => format!("{device} ({system})"),
+            None => device.to_string(),
+        })
+    }
+
+    /// When the file was made, e.g. `"2024-12-25 10:11:12 UTC"`.
+    pub fn encoded_date(&self) -> Option<&str> {
+        // Where the formats start counting from, so nobody filled it in.
+        self.text("Encoded_Date")
+            .filter(|date| !date.starts_with("1904-01-01") && !date.starts_with("1970-01-01"))
+    }
+
+    /// The encoder that made this track, e.g. `"x264 core 164 r3108"`.
+    pub fn encoder(&self) -> Option<String> {
+        self.text("Encoded_Library_String")
+            .map(encoder::friendly_name)
+    }
+
+    /// Everything the encoder wrote down about how it was set up.
+    pub fn encoder_settings(&self) -> Option<Settings<'_>> {
+        self.text("Encoded_Library_Settings").map(Settings)
+    }
+
+    /// The name of the encoder's preset, as far as its settings show it.
+    pub fn encoder_preset(&self) -> Option<&'static str> {
+        self.encoder_settings()?.preset(
+            self.text("Encoded_Library_Name")?,
+            self.text("Encoded_Library_Version")?,
+        )
     }
 
     /// The chapters of a [`TrackKind::Menu`] track: `extra` entries named

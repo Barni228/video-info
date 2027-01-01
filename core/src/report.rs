@@ -2,7 +2,9 @@
 //! and label/value rows grouped into sections.
 //!
 //! The order here is the display order, top to bottom: file and container
-//! facts, then the video and audio tracks, then subtitles and chapters.
+//! facts, then the video and audio tracks, then subtitles, how it was all
+//! encoded, and chapters. The encoder's settings come last, as they are
+//! long and few will want them.
 //!
 //! Which of those sections appear depends on what the file turned out to
 //! be -- see [`Media`]. Reporting an absence is only worth a row where
@@ -11,6 +13,7 @@
 
 use serde::Serialize;
 
+use crate::encoder::{RateControl, Settings};
 use crate::mediainfo::{Chapter, Report, Track, TrackKind};
 
 /// What the file turned out to be, which is what decides the sections
@@ -91,10 +94,12 @@ pub fn sections(report: &Report, size: Option<u64>) -> Vec<Section> {
         ),
         ("Audio".to_string(), audio_rows(report, media)),
         ("Subtitles".to_string(), subtitle_rows(report, media)),
+        ("Encoding".to_string(), encoding_rows(report)),
         (
             format!("Chapters ({})", chapters.len()),
             chapter_rows(&chapters),
         ),
+        ("Encoder settings".to_string(), settings_rows(report)),
     ]
     .into_iter()
     .map(|(title, Rows(rows))| Section { title, rows })
@@ -377,6 +382,76 @@ fn track_rows(tracks: &[&Track], describe: fn(&Track) -> String) -> Rows {
             description.push_str(&format!(" - {title}"));
         }
         rows.push(label, description);
+    }
+    rows
+}
+
+/// Where the file came from, going by what its encoders left in it.
+fn encoding_rows(report: &Report) -> Rows {
+    let mut rows = Rows::default();
+    let video = report.first_of(TrackKind::Video);
+    let video_encoder = video.and_then(Track::encoder);
+    let mut audio_encoders: Vec<String> = report
+        .tracks_of(TrackKind::Audio)
+        .filter_map(Track::encoder)
+        .collect();
+    audio_encoders.dedup();
+
+    if let Some(general) = report.general() {
+        // Often the same program does it all, and need not be named twice.
+        let application = general.application().filter(|application| {
+            video_encoder.as_ref() != Some(application) && !audio_encoders.contains(application)
+        });
+        rows.push_some("Made with", application);
+        rows.push_some("Device", general.device());
+        rows.push_some("Date", general.encoded_date());
+    }
+    rows.push_some("Video encoder", video_encoder);
+    if let Some(video) = video {
+        let rate_control = video.encoder_settings().and_then(Settings::rate_control);
+        rows.push_some("Rate control", rate_control.map(describe_rate_control));
+        let preset = video.encoder_preset();
+        rows.push_some(
+            "Preset",
+            preset.map(|preset| format!("{preset} (judging by the settings)")),
+        );
+    }
+    if !audio_encoders.is_empty() {
+        rows.push("Audio encoder", audio_encoders.join(", "));
+    }
+    rows
+}
+
+/// e.g. `CRF 20 (constant quality)`, or `2.5 Mb/s on average, two passes`.
+fn describe_rate_control(rate_control: RateControl) -> String {
+    match rate_control {
+        RateControl::Lossless => "Lossless".to_string(),
+        RateControl::Quality { crf, cap: None } => format!("CRF {crf} (constant quality)"),
+        RateControl::Quality {
+            crf,
+            cap: Some(cap),
+        } => {
+            format!("CRF {crf} (constant quality, up to {})", human_bitrate(cap))
+        }
+        RateControl::Quantizer(qp) => format!("QP {qp} (constant quantizer)"),
+        RateControl::Average { bps, two_pass } => {
+            let passes = if two_pass { "two passes" } else { "one pass" };
+            format!("{} on average, {passes}", human_bitrate(bps))
+        }
+        RateControl::Constant { bps } => format!("{} at all times", human_bitrate(bps)),
+    }
+}
+
+/// The encoders' settings in full, for whoever can read them.
+fn settings_rows(report: &Report) -> Rows {
+    let mut rows = Rows::default();
+    for (label, kind) in [("Video", TrackKind::Video), ("Audio", TrackKind::Audio)] {
+        let settings = report.first_of(kind).and_then(Track::encoder_settings);
+        // The way the encoders themselves write them.
+        rows.push_some(
+            label,
+            settings.map(|Settings(text)| text.replace(" / ", " ")),
+        );
     }
     rows
 }
@@ -687,6 +762,74 @@ mod tests {
         assert_eq!(
             value_of(&subtitled, "Subtitles", "1. English").as_deref(),
             Some("SubRip - Forced")
+        );
+    }
+
+    #[test]
+    fn says_how_a_movie_was_encoded() {
+        let movie = report(json!([
+            {
+                "@type": "General", "Format": "Matroska",
+                "Encoded_Application_String": "HandBrake 1.9.0 2024120100",
+                "Encoded_Date": "2024-12-25 10:11:12 UTC",
+            },
+            {
+                "@type": "Video", "Format": "AVC",
+                "Encoded_Library_String": "x264 core 164 r3108 31e19f9",
+                "Encoded_Library_Name": "x264",
+                "Encoded_Library_Version": "core 164 r3108 31e19f9",
+                "Encoded_Library_Settings": "me=hex / subme=8 / trellis=2 / rc=crf / crf=20.0",
+            },
+            { "@type": "Audio", "Encoded_Library_String": "Lavc61.19.101 aac" },
+            { "@type": "Audio", "Encoded_Library_String": "Lavc61.19.101 aac" },
+        ]));
+        let encoding = |label| value_of(&movie, "Encoding", label);
+        assert_eq!(
+            encoding("Made with").as_deref(),
+            Some("HandBrake 1.9.0 2024120100")
+        );
+        assert_eq!(encoding("Date").as_deref(), Some("2024-12-25 10:11:12 UTC"));
+        assert_eq!(
+            encoding("Rate control").as_deref(),
+            Some("CRF 20 (constant quality)")
+        );
+        assert_eq!(
+            encoding("Preset").as_deref(),
+            Some("slow (judging by the settings)")
+        );
+        assert_eq!(encoding("Audio encoder").as_deref(), Some("aac (FFmpeg)"));
+        assert_eq!(
+            value_of(&movie, "Encoder settings", "Video").as_deref(),
+            Some("me=hex subme=8 trellis=2 rc=crf crf=20.0")
+        );
+    }
+
+    #[test]
+    fn a_file_that_says_nothing_about_its_encoder_has_no_such_section() {
+        let song = report(json!([
+            { "@type": "General", "Format": "Wave", "Encoded_Date": "1970-01-01 00:00:00 UTC" },
+            { "@type": "Audio", "Format": "PCM" },
+        ]));
+        assert_eq!(titles(&song), ["General", "Audio"]);
+    }
+
+    #[test]
+    fn one_program_is_not_named_twice() {
+        let song = report(json!([
+            { "@type": "General", "Encoded_Library_String": "LAME3.100" },
+            {
+                "@type": "Audio", "Encoded_Library_String": "LAME3.100",
+                "Encoded_Library_Settings": "-m j -V 4 -q 3",
+            },
+        ]));
+        assert_eq!(value_of(&song, "Encoding", "Made with"), None);
+        assert_eq!(
+            value_of(&song, "Encoding", "Audio encoder").as_deref(),
+            Some("LAME3.100")
+        );
+        assert_eq!(
+            value_of(&song, "Encoder settings", "Audio").as_deref(),
+            Some("-m j -V 4 -q 3")
         );
     }
 

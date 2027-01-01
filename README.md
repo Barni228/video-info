@@ -25,6 +25,10 @@ see the same details, with nothing to install and nothing uploaded.
 - Every audio track, with its language and title
 - HDR: Dolby Vision, HDR10+, HDR10 or HLG, along with the color standard
   and how bright the picture gets
+- How the file was made, as far as it says: the program, the encoder, and
+  the phone or camera. For x264 and x265 also the quality (CRF, which
+  HandBrake calls RF) or bitrate asked for, the preset, and every other
+  setting
 - Shows only what's relevant to the file at hand — an audio file isn't
   asked about subtitles, a GIF isn't asked about its sound track, and
   album art is reported as cover art rather than as a video track
