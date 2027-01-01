@@ -21,6 +21,10 @@ ureq = "3"
 [build-dependencies]
 slint-build = "1.19"
 
+# Embeds the app name and icon in the .exe (see build.rs).
+[target.'cfg(windows)'.build-dependencies]
+winresource = "0.1"
+
 [package.metadata.packager]
 product-name = "Video Info"
 identifier = "com.barni.videoinfo"
