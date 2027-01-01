@@ -20,6 +20,12 @@ There is also a web version, in [web/](web/), which reads the file in the browse
 - Web version: `trunk serve` or `trunk build --release`, in [web/](web/) (needs `MediaInfoWasm.js` and `MediaInfoWasm.wasm` in `binaries/`, see [README.md](README.md))
 - Package as `.app`/`.dmg` (macOS): `cargo packager --release` (uses `[package.metadata.packager]` in [Cargo.toml](Cargo.toml); runs `cargo build --release` first via `before-packaging-command`)
 
+## Releases
+
+`cargo release <level> --execute` raises the version, tags it and pushes, and [release.yml](.github/workflows/release.yml) then builds the installers and publishes the GitHub release. Without `--execute` it only says what it would do.
+
+Write the notes first and commit them, as `release-notes/v<version>.md` (named like the tag). Without that file, the release lists its `feat:` and `fix:` commits instead, so word those for users. `scripts/release-notes.sh v<version>` prints what a release will say. Keep the install steps in the notes in line with the README.
+
 ## Architecture
 
 Data flows in one direction: a file arrives (drag-drop, file picker, "Open With", or CLI arg) → MediaInfo reads it on a background thread → its JSON report is deserialized → that becomes sections of label/value rows → the sections are pushed into the Slint UI.

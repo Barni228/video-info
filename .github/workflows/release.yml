@@ -104,12 +104,25 @@ jobs:
     if: startsWith(github.ref, 'refs/tags/')
     runs-on: ubuntu-latest
     steps:
+      # Before the download, as it empties the folder. All of the history,
+      # for the commits since the last release.
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Write the release notes
+        run: scripts/release-notes.sh "$GITHUB_REF_NAME" > "$RUNNER_TEMP/notes.md"
+
       - uses: actions/download-artifact@v4
         with:
           name: packages
           path: artifacts
 
+      # GitHub's own notes go below. They are little more than a link to the
+      # full list of changes, as there are no pull requests.
       - uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ github.ref_name }}
           files: artifacts/*
+          body_path: ${{ runner.temp }}/notes.md
+          generate_release_notes: true
