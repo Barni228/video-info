@@ -1,3 +1,7 @@
+# `core` is what this app shares with the web version, which is in `web`.
+[workspace]
+members = ["core", "web"]
+
 [package]
 name = "video-info"
 version = "0.6.0"
@@ -6,6 +10,7 @@ license = "MIT"
 publish = false
 
 [dependencies]
+video-info-core = { path = "core" }
 # unstable-winit-030 gives us access to raw winit window events (WindowEvent::DroppedFile)
 # so we can support native OS drag-and-drop of files onto the window.
 slint = { version = "1.19", features = ["unstable-winit-030"] }

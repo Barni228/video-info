@@ -10,6 +10,9 @@ It's cross-platform (macOS and Windows), built in Rust with
 [MediaInfo](https://mediaarea.net/en/MediaInfo) library under the hood
 to read the file.
 
+There is also a [web version](#web-version): drop a file on the page and
+see the same details, with nothing to install and nothing uploaded.
+
 ## Features
 
 - Drop a file anywhere on the window, or open one with `Cmd`/`Ctrl` + `O`
@@ -96,6 +99,40 @@ installed automatically, because the app ships unsigned.
 The check asks the GitHub releases API for this repository and sends
 nothing about you or your files. Set **Check for updates** to **Never**
 to switch it off entirely.
+
+## Web version
+
+A page that does the same in any modern browser, phones included. The file
+is read right there by MediaInfo's WebAssembly build, so it never leaves
+your computer, and only the parts that matter are read, so size is no
+problem.
+
+It shows the same details as the desktop app, with one exception: chapters
+that an MP4 or MOV file stores only as a QuickTime chapter track are
+missing. The theme follows the system's, and there are no other settings.
+
+To run it from source:
+
+1. Install [Trunk](https://trunkrs.dev/) and the WebAssembly target:
+   ```sh
+   cargo install trunk --locked
+   rustup target add wasm32-unknown-unknown
+   ```
+2. Put `MediaInfoWasm.js` and `MediaInfoWasm.wasm` in `binaries`. They are
+   in the "JavaScript" download at
+   [mediaarea.net](https://mediaarea.net/en/MediaInfo/Download);
+   [web.yml](.github/workflows/web.yml) has the exact link.
+3. Start it, and open the address it prints:
+   ```sh
+   cd web
+   trunk serve
+   ```
+
+`trunk build --release` puts the finished page in `web/dist`. It is only
+static files, and works on any web host. Every push to `main` that changes
+it publishes it to GitHub Pages, as long as its tests pass. That has to be
+turned on once in the repository's settings (Pages > Source > GitHub
+Actions).
 
 ## Building from source
 

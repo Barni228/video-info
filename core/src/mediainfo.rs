@@ -1,11 +1,10 @@
-//! Reading a file with MediaInfo and making sense of its JSON report.
+//! Making sense of MediaInfo's JSON report on a file.
 //!
-//! The library itself is called in [`crate::libmediainfo`]. Every value it
-//! reports is optional in practice, so the accessors below hand back
-//! `None` for anything missing or unparsable.
+//! Calling the library is up to the app. Every value it reports is
+//! optional in practice, so the accessors below hand back `None` for
+//! anything missing or unparsable.
 
 use std::fmt;
-use std::fs::{self, File};
 use std::io;
 use std::path::Path;
 
@@ -13,7 +12,6 @@ use serde::Deserialize;
 use serde_json::{Map, Value};
 
 use crate::file_kind::{self, FileKind};
-use crate::libmediainfo;
 
 /// Why an analysis didn't produce a report.
 ///
@@ -628,36 +626,15 @@ pub struct Analysis {
     pub warning: Option<String>,
 }
 
-/// Analyzes `path` with MediaInfo and returns its report.
-pub fn run(path: &Path) -> Result<Analysis, Error> {
-    check_readable(path)?;
-    let json = libmediainfo::read(path).map_err(|err| match err {
-        libmediainfo::Error::Load(reason) => Error::LibraryMissing(reason),
-        libmediainfo::Error::Open => Error::Rejected,
-    })?;
-    interpret(path, Report::parse(&json).map_err(Error::Parse)?)
-}
+impl Analysis {
+    /// The line shown above `warning`, when there is one.
+    pub const WARNING_HEADLINE: &str = "This file has problems, but here's what could be read.";
 
-/// The checks worth making before reading the file, so the everyday
-/// mistakes (a folder, a deleted file, an unreadable one) get a precise
-/// answer. MediaInfo only ever says that it couldn't open it.
-fn check_readable(path: &Path) -> Result<(), Error> {
-    let explain = |err: io::Error| match err.kind() {
-        io::ErrorKind::NotFound => Error::NotFound,
-        io::ErrorKind::PermissionDenied => Error::PermissionDenied,
-        _ => Error::Unreadable(err),
-    };
-
-    let metadata = fs::metadata(path).map_err(explain)?;
-    if metadata.is_dir() {
-        return Err(Error::IsDirectory);
+    /// What `json`, MediaInfo's report on the file at `path`, amounts to.
+    /// Only the file's name is used, so it doesn't have to be a real path.
+    pub fn from_json(path: &Path, json: &str) -> Result<Self, Error> {
+        interpret(path, Report::parse(json).map_err(Error::Parse)?)
     }
-    if metadata.len() == 0 {
-        return Err(Error::Empty);
-    }
-    // Being able to see a file doesn't mean being allowed to read it.
-    File::open(path).map_err(explain)?;
-    Ok(())
 }
 
 /// Decides whether `report` describes a media file, and if it doesn't,
@@ -1037,17 +1014,5 @@ mod tests {
             json!([{ "@type": "General", "Format": "Matroska" }]),
         );
         assert!(matches!(error, Error::NoTracks));
-    }
-
-    #[test]
-    fn recognizes_everyday_mistakes_before_reading_anything() {
-        assert!(matches!(
-            check_readable(Path::new("/no/such/file.mp4")),
-            Err(Error::NotFound)
-        ));
-        assert!(matches!(
-            check_readable(Path::new(env!("CARGO_MANIFEST_DIR"))),
-            Err(Error::IsDirectory)
-        ));
     }
 }

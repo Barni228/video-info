@@ -11,24 +11,24 @@
 //! and hand over to the event loop. The work lives in:
 //!
 //! - [`settings`]: what the Settings window persists, and where.
-//! - [`mediainfo`]: reading a file with MediaInfo and making sense of its
-//!   report, including what it means when a file can't be read.
+//! - [`analyze`]: reading a file, including what it means when it can't be
+//!   read.
 //! - [`libmediainfo`]: loading the MediaInfo library and calling it.
-//! - [`file_kind`]: what a file's name suggests it holds.
-//! - [`report`]: turning that report into the rows the UI displays.
 //! - [`ui`]: pushing state into the Slint windows and handling their
 //!   callbacks.
 //! - [`update`]: asking GitHub whether a newer release exists.
 //! - `macos_open`: receiving files from macOS "Open With" (macOS only).
+//!
+//! Making sense of MediaInfo's report, and turning it into the rows the UI
+//! displays, is in the `video-info-core` crate, which the web version
+//! shares.
 
 slint::include_modules!();
 
-mod file_kind;
+mod analyze;
 mod libmediainfo;
 #[cfg(target_os = "macos")]
 mod macos_open;
-mod mediainfo;
-mod report;
 mod settings;
 mod ui;
 mod update;

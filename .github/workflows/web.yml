@@ -1,0 +1,74 @@
+name: Web
+
+# Publishes the web version to GitHub Pages. That has to be turned on once,
+# in the repository's settings: Pages > Source > GitHub Actions.
+
+on:
+  push:
+    branches:
+      - main
+    paths:
+      - "core/**"
+      - "web/**"
+      - "ui/icons/**"
+      - "licenses/**"
+      - "Cargo.lock"
+      - ".github/workflows/web.yml"
+  workflow_dispatch: {}
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+env:
+  # The same version as in release.yml, so that both apps say the same.
+  MEDIAINFO_VERSION: "26.12"
+  TRUNK_VERSION: "0.20.3"
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-unknown-unknown
+
+      - uses: Swatinem/rust-cache@v2
+
+      # Only what the website is made of: the desktop app has tests of its
+      # own, but would need more installed to build here.
+      - run: cargo test --locked -p video-info-core -p video-info-web
+
+      - name: Install Trunk
+        run: |
+          curl -fLo /tmp/trunk.tar.gz "https://github.com/trunk-rs/trunk/releases/download/v$TRUNK_VERSION/trunk-x86_64-unknown-linux-gnu.tar.gz"
+          echo "212070a19953330b7796242e354302b03bc6c71e1bc73b2d75be97da16b7f1c1  /tmp/trunk.tar.gz" | sha256sum -c
+          tar -xzf /tmp/trunk.tar.gz -C ~/.cargo/bin trunk
+
+      # To update it, change the version and the checksum.
+      - name: Download MediaInfo (JavaScript)
+        run: |
+          mkdir -p binaries
+          curl -fLo /tmp/mediainfo.tar.bz2 "https://mediaarea.net/download/binary/libmediainfo0/$MEDIAINFO_VERSION/MediaInfo_DLL_${MEDIAINFO_VERSION}_JavaScript.tar.bz2"
+          echo "481ebb65016ec4a167aaebf7191c5d1b71afd42f2f033378b58fe31b722320e9  /tmp/mediainfo.tar.bz2" | sha256sum -c
+          tar -xjf /tmp/mediainfo.tar.bz2 -C binaries --strip-components=1 MediaInfo_DLL_JavaScript/MediaInfoWasm.js MediaInfo_DLL_JavaScript/MediaInfoWasm.wasm
+
+      - run: trunk build --release
+        working-directory: web
+
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: web/dist
+
+      - uses: actions/deploy-pages@v4
+        id: deployment

@@ -4851,7 +4851,26 @@ dependencies = [
  "slint",
  "slint-build",
  "ureq",
+ "video-info-core",
  "winresource",
+]
+
+[[package]]
+name = "video-info-core"
+version = "0.0.0"
+dependencies = [
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "video-info-web"
+version = "0.0.0"
+dependencies = [
+ "serde",
+ "serde_json",
+ "video-info-core",
+ "wasm-bindgen",
 ]
 
 [[package]]

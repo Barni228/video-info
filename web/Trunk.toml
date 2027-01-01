@@ -1,0 +1,8 @@
+[build]
+# Relative, so that the result works under any address, such as GitHub
+# Pages' /video-info/.
+public_url = "./"
+# The Rust code is for worker.js, which loads it by name. Trunk would load
+# it into the page.
+filehash = false
+inject_scripts = false

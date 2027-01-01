@@ -9,9 +9,8 @@
 //! the thing could plausibly have been there: "No audio stream" says
 //! something about a movie, and nothing at all about a GIF.
 
-use slint::SharedString;
+use serde::Serialize;
 
-use crate::InfoRow;
 use crate::mediainfo::{Chapter, Report, Track, TrackKind};
 
 /// What the file turned out to be, which is what decides the sections
@@ -64,11 +63,19 @@ impl Media {
     }
 }
 
+/// One fact about the file. The label is empty for a section with a single
+/// thing to say, like "None".
+#[derive(Debug, Serialize)]
+pub struct Row {
+    pub label: String,
+    pub value: String,
+}
+
 /// A group of rows about one aspect of the file.
-#[derive(Debug)]
+#[derive(Debug, Serialize)]
 pub struct Section {
     pub title: String,
-    pub rows: Vec<InfoRow>,
+    pub rows: Vec<Row>,
 }
 
 /// Builds the sections shown for a file of `size` bytes, whose analysis
@@ -142,7 +149,7 @@ pub fn as_text(sections: &[Section]) -> String {
         .map(|section| {
             let rows = section.rows.iter().map(|row| {
                 if row.label.is_empty() {
-                    row.value.to_string()
+                    row.value.clone()
                 } else {
                     format!("{}: {}", row.label, row.value)
                 }
@@ -158,17 +165,17 @@ pub fn as_text(sections: &[Section]) -> String {
 /// per row, since most values are optional and are simply left out when
 /// MediaInfo didn't report them.
 #[derive(Default)]
-struct Rows(Vec<InfoRow>);
+struct Rows(Vec<Row>);
 
 impl Rows {
-    fn push(&mut self, label: impl Into<SharedString>, value: impl Into<SharedString>) {
-        self.0.push(InfoRow {
+    fn push(&mut self, label: impl Into<String>, value: impl Into<String>) {
+        self.0.push(Row {
             label: label.into(),
             value: value.into(),
         });
     }
 
-    fn push_some(&mut self, label: &str, value: Option<impl Into<SharedString>>) {
+    fn push_some(&mut self, label: &str, value: Option<impl Into<String>>) {
         if let Some(value) = value {
             self.push(label, value);
         }
@@ -478,7 +485,7 @@ mod tests {
             .rows
             .into_iter()
             .find(|row| row.label == label)
-            .map(|row| row.value.to_string())
+            .map(|row| row.value)
     }
 
     #[test]

@@ -10,6 +10,7 @@ permissions:
   contents: write
 
 env:
+  # The same version as in web.yml, so that both apps say the same.
   MEDIAINFO_VERSION: "26.12"
 
 jobs:
@@ -70,7 +71,7 @@ jobs:
         if: matrix.os == 'windows-latest'
         shell: bash
         run: |
-          version=$(cargo metadata --no-deps --format-version 1 | jq -r '.packages[0].version')
+          version=$(cargo metadata --no-deps --format-version 1 | jq -r '.packages[] | select(.name == "video-info").version')
           mkdir portable
           cp target/release/video-info.exe "portable/Video Info.exe"
           cp -r binaries/MediaInfo.dll licenses portable

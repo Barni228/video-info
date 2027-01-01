@@ -1,0 +1,79 @@
+<!doctype html>
+<html lang="en">
+    <head>
+        <meta charset="utf-8" />
+        <meta name="viewport" content="width=device-width, initial-scale=1" />
+        <meta name="color-scheme" content="light dark" />
+        <meta
+            name="description"
+            content="Drop a video or audio file to see its format, codecs, resolution, bitrate and more. Nothing is uploaded."
+        />
+        <title>Video Info</title>
+
+        <!-- Trunk builds the page out of these. See web/Trunk.toml. -->
+        <link data-trunk rel="icon" href="../icons/256x256.png" />
+        <link data-trunk rel="css" href="style.css" />
+        <link data-trunk rel="rust" data-bindgen-target="no-modules" />
+        <link data-trunk rel="copy-file" href="worker.js" />
+        <link data-trunk rel="copy-file" href="../binaries/MediaInfoWasm.js" />
+        <link data-trunk rel="copy-file" href="../binaries/MediaInfoWasm.wasm" />
+        <link data-trunk rel="copy-dir" href="../licenses" />
+        <script data-trunk type="module" src="app.js"></script>
+    </head>
+    <body>
+        <main>
+            <section id="start">
+                <link data-trunk rel="inline" type="svg" href="../ui/icons/media.svg" />
+                <h1>Drop a video or audio file here</h1>
+                <p>MP4, MKV, MOV, WebM, AVI, GIF, MP3, FLAC, WAV, M4A and more</p>
+                <button type="button" class="open primary">Open…</button>
+                <p>Files are read right here in your browser. Nothing is uploaded.</p>
+            </section>
+
+            <section id="file" hidden>
+                <header>
+                    <div>
+                        <h1 id="file-name"></h1>
+                        <p id="summary" aria-live="polite"></p>
+                    </div>
+                    <div class="buttons">
+                        <button type="button" class="open">Open…</button>
+                        <button type="button" id="raw-toggle" title="R" aria-pressed="false">
+                            Raw text
+                        </button>
+                        <button type="button" id="copy-all">Copy</button>
+                    </div>
+                </header>
+
+                <div id="problem" class="card" role="alert" hidden>
+                    <p id="problem-headline"></p>
+                    <p id="problem-detail"></p>
+                </div>
+
+                <div id="sections"></div>
+                <pre id="raw" class="card" hidden></pre>
+            </section>
+        </main>
+
+        <footer>
+            <a href="https://github.com/Barni228/video-info/releases/latest">Get the desktop app</a>
+            <a href="licenses/MediaInfo.txt">Uses MediaInfo</a>
+        </footer>
+
+        <div id="drop-overlay" hidden><p>Drop to open</p></div>
+        <input id="picker" type="file" hidden />
+
+        <template id="section-template">
+            <section>
+                <h2></h2>
+                <dl class="card"></dl>
+            </section>
+        </template>
+        <template id="row-template">
+            <div class="row">
+                <dt></dt>
+                <dd><span></span><button type="button" class="copy">Copy</button></dd>
+            </div>
+        </template>
+    </body>
+</html>

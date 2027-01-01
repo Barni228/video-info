@@ -1,0 +1,347 @@
+/* The same look as the desktop app. The colors are those of
+   ui/theme.slint: Catppuccin Latte, and Mocha when it is dark. */
+:root {
+    --surface: #eff1f5;
+    --panel: #e6e9ef;
+    --hover: #dce0e8;
+    --separator: #d5d9e2;
+    --text: #4c4f69;
+    --secondary-text: #6c6f85;
+    --control: #dce0e8;
+    --control-hover: #ccd0da;
+    --accent: #1e66f5;
+    --accent-hover: #4480f7;
+    --on-accent: #ffffff;
+    --error: #d20f39;
+    --warning: #df8e1d;
+}
+
+@media (prefers-color-scheme: dark) {
+    :root {
+        --surface: #11111b;
+        --panel: #181825;
+        --hover: #25253a;
+        --separator: #262637;
+        --text: #cdd6f4;
+        --secondary-text: #a6adc8;
+        --control: #313244;
+        --control-hover: #45475a;
+        --accent: #89b4fa;
+        --accent-hover: #a6c8ff;
+        --on-accent: #11111b;
+        --error: #f38ba8;
+        --warning: #f9e2af;
+    }
+}
+
+* {
+    box-sizing: border-box;
+    margin: 0;
+}
+
+[hidden] {
+    display: none !important;
+}
+
+::selection {
+    background: var(--accent);
+    color: var(--on-accent);
+}
+
+:focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: 2px;
+}
+
+body {
+    display: flex;
+    flex-direction: column;
+    min-height: 100vh;
+    min-height: 100dvh;
+    background: var(--surface);
+    color: var(--text);
+    font-family: system-ui, sans-serif;
+    line-height: 1.35;
+}
+
+main {
+    display: flex;
+    flex: 1;
+    flex-direction: column;
+    width: 100%;
+    max-width: 46rem;
+    margin: 0 auto;
+    padding: 1.1rem;
+}
+
+button {
+    min-height: 2rem;
+    padding: 0 1rem;
+    border: 0;
+    border-radius: 0.5rem;
+    background: var(--control);
+    color: inherit;
+    font: inherit;
+    cursor: pointer;
+    user-select: none;
+    -webkit-user-select: none;
+}
+
+button:hover {
+    background: var(--control-hover);
+}
+
+button:active {
+    opacity: 0.7;
+}
+
+button.primary,
+button[aria-pressed="true"] {
+    background: var(--accent);
+    color: var(--on-accent);
+}
+
+button.primary {
+    font-weight: 600;
+}
+
+button.primary:hover,
+button[aria-pressed="true"]:hover {
+    background: var(--accent-hover);
+}
+
+.card {
+    overflow: hidden;
+    border-radius: 0.6rem;
+    background: var(--panel);
+}
+
+/* Before any file has been opened */
+
+#start {
+    display: flex;
+    flex: 1;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 0.5rem;
+    text-align: center;
+}
+
+#start svg {
+    width: 4.5rem;
+    height: 4.5rem;
+    margin-bottom: 0.5rem;
+    stroke: var(--secondary-text);
+}
+
+#start svg [fill] {
+    fill: var(--secondary-text);
+}
+
+#start h1 {
+    font-size: 1.25rem;
+    font-weight: 600;
+}
+
+#start p {
+    color: var(--secondary-text);
+    font-size: 0.85rem;
+}
+
+#start button {
+    margin: 0.5rem 0;
+}
+
+/* The file's details */
+
+#file,
+#sections {
+    display: flex;
+    flex-direction: column;
+    gap: 1rem;
+}
+
+#file header {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.5rem;
+}
+
+#file header > div:first-child {
+    flex: 1 1 16rem;
+    min-width: 0;
+}
+
+#file-name {
+    font-size: 1.15rem;
+    font-weight: 700;
+    overflow-wrap: anywhere;
+}
+
+#summary {
+    color: var(--secondary-text);
+    font-size: 0.9rem;
+}
+
+.buttons {
+    display: flex;
+    align-items: flex-start;
+    gap: 0.5rem;
+}
+
+/* Wide enough for "Copied", so that nothing moves when it changes. */
+#copy-all {
+    min-width: 5.5rem;
+}
+
+#problem {
+    padding: 0.85rem;
+}
+
+#problem-headline {
+    color: var(--error);
+    font-weight: 700;
+}
+
+#problem.warning #problem-headline {
+    color: var(--warning);
+}
+
+#problem-detail {
+    margin-top: 0.2rem;
+    color: var(--secondary-text);
+    font-size: 0.85rem;
+}
+
+#problem-detail:empty {
+    display: none;
+}
+
+h2 {
+    margin-bottom: 0.4rem;
+    font-size: 0.9rem;
+    font-weight: 700;
+}
+
+.row {
+    display: flex;
+    gap: 0.5rem;
+    padding: 0.4rem 0.85rem;
+}
+
+.row + .row {
+    border-top: 1px solid var(--separator);
+}
+
+.row.can-copy:hover {
+    background: var(--hover);
+    cursor: pointer;
+}
+
+dt {
+    flex: none;
+    width: 10rem;
+    color: var(--secondary-text);
+    overflow-wrap: anywhere;
+}
+
+dd {
+    display: flex;
+    flex: 1;
+    gap: 0.5rem;
+    min-width: 0;
+}
+
+dd span {
+    flex: 1;
+    min-width: 0;
+    overflow-wrap: anywhere;
+    cursor: text;
+}
+
+/* Takes up its space all the time, so that nothing moves when it appears. */
+button.copy {
+    flex: none;
+    width: 3rem;
+    min-height: 0;
+    padding: 0;
+    background: none;
+    color: var(--secondary-text);
+    font-size: 0.8rem;
+    text-align: right;
+    opacity: 0;
+}
+
+.row:hover button.copy,
+button.copy:focus-visible,
+button.copy.copied {
+    opacity: 1;
+}
+
+button.copy.copied {
+    color: var(--accent);
+}
+
+#raw {
+    padding: 0.85rem;
+    font-family: Menlo, Consolas, monospace;
+    font-size: 0.85rem;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+}
+
+footer {
+    display: flex;
+    justify-content: center;
+    gap: 1.5rem;
+    padding: 0.5rem 1.1rem 1.1rem;
+    font-size: 0.8rem;
+}
+
+footer a {
+    color: var(--secondary-text);
+}
+
+footer a:hover {
+    color: var(--accent);
+}
+
+/* Covers the page while a file is held over it: all of it is a drop
+   target. */
+#drop-overlay {
+    position: fixed;
+    inset: 0;
+    display: grid;
+    padding: 0.5rem;
+    background: var(--surface);
+}
+
+#drop-overlay p {
+    display: grid;
+    place-items: center;
+    border: 3px solid var(--accent);
+    border-radius: 0.8rem;
+    background: color-mix(in srgb, var(--accent) 12%, transparent);
+    font-size: 1.25rem;
+    font-weight: 600;
+}
+
+/* Phones: no room for labels beside the values, and nothing to hover with. */
+@media (max-width: 30rem) {
+    .row {
+        flex-direction: column;
+        gap: 0;
+    }
+
+    dt {
+        width: auto;
+        font-size: 0.85rem;
+    }
+}
+
+@media (hover: none) {
+    button.copy {
+        opacity: 1;
+    }
+}

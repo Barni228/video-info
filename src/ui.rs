@@ -7,12 +7,14 @@ use std::sync::Arc;
 use copypasta::ClipboardProvider;
 use slint::winit_030::{EventResult, WinitWindowAccessor, winit};
 use slint::{ComponentHandle, ModelRc, SharedString, VecModel, Weak};
+use video_info_core::file_kind::{AUDIO_EXTENSIONS, VIDEO_EXTENSIONS};
+use video_info_core::mediainfo::Analysis;
+use video_info_core::report;
 use winit::dpi::PhysicalPosition;
 use winit::event::{ElementState, MouseButton, WindowEvent};
 
-use crate::file_kind::{AUDIO_EXTENSIONS, VIDEO_EXTENSIONS};
 use crate::settings::{self, Settings, SettingsStore, ThemeSetting, UpdateInterval};
-use crate::{AppWindow, InfoSection, SettingsWindow, Theme, ThemeMode, mediainfo, report, update};
+use crate::{AppWindow, InfoRow, InfoSection, SettingsWindow, Theme, ThemeMode, analyze, update};
 
 impl From<ThemeSetting> for ThemeMode {
     fn from(setting: ThemeSetting) -> Self {
@@ -145,7 +147,7 @@ pub fn analyze_file(app_weak: &Weak<AppWindow>, path: PathBuf) {
     // so do it off the event loop and marshal the result back.
     let app_weak = app_weak.clone();
     std::thread::spawn(move || {
-        let result = mediainfo::run(&path).map(|analysis| {
+        let result = analyze::run(&path).map(|analysis| {
             let size = std::fs::metadata(&path).ok().map(|metadata| metadata.len());
             (
                 report::summary(&analysis.report, size),
@@ -164,9 +166,7 @@ pub fn analyze_file(app_weak: &Weak<AppWindow>, path: PathBuf) {
                         // with it -- so show the rows, and say they may
                         // not be the whole story.
                         Some(warning) => {
-                            app.set_status_text(
-                                "This file has problems, but here's what could be read.".into(),
-                            );
+                            app.set_status_text(Analysis::WARNING_HEADLINE.into());
                             app.set_status_detail(warning.into());
                             set_status_kind(&app, StatusKind::Warning);
                         }
@@ -194,10 +194,17 @@ fn sections_model(sections: Vec<report::Section>) -> ModelRc<InfoSection> {
         .into_iter()
         .map(|section| InfoSection {
             title: section.title.into(),
-            rows: ModelRc::new(VecModel::from(section.rows)),
+            rows: ModelRc::new(VecModel::from_iter(section.rows.into_iter().map(info_row))),
         })
         .collect();
     ModelRc::new(VecModel::from(sections))
+}
+
+fn info_row(row: report::Row) -> InfoRow {
+    InfoRow {
+        label: row.label.into(),
+        value: row.value.into(),
+    }
 }
 
 /// How the status message should read: as an error, as a caveat on results that are shown anyway, or as neither.
