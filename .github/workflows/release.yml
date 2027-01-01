@@ -61,7 +61,7 @@ jobs:
           mkdir -p binaries
           curl -fLo /tmp/mediainfo.zip "https://mediaarea.net/download/binary/libmediainfo0/$MEDIAINFO_VERSION/MediaInfo_DLL_${MEDIAINFO_VERSION}_Windows_x64_WithoutInstaller.zip"
           echo "846dc9c028ce8ca986b9123d20d0f62bd96f8ecf79bb0d0020c7aa106796121d  /tmp/mediainfo.zip" | sha256sum -c
-          unzip -o /tmp/mediainfo.zip MediaInfo.dll -d binaries
+          7z e -y -obinaries /tmp/mediainfo.zip MediaInfo.dll
 
       - run: cargo packager --release
 
