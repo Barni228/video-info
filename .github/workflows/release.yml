@@ -9,6 +9,9 @@ on:
 permissions:
   contents: write
 
+env:
+  MEDIAINFO_VERSION: "26.12"
+
 jobs:
   build:
     strategy:
@@ -37,34 +40,43 @@ jobs:
         if: steps.cache-cargo-packager.outputs.cache-hit != 'true'
         run: cargo install cargo-packager@0.11.8 --locked
 
-      # Bundles a static ffprobe into the package (see `external-binaries` in
-      # Cargo.toml) so the app works without ffmpeg installed on the user's
-      # machine. cargo-packager expects it at `binaries/ffprobe-<target-triple>`.
-      - name: Download ffprobe (macOS, Apple Silicon)
+      # The MediaInfo library, which the app loads to read files. Cargo.toml
+      # tells cargo-packager to bundle it from `binaries/`. To update it,
+      # change the version and both checksums.
+      - name: Download MediaInfo (macOS, Apple Silicon)
         if: matrix.os == 'macos-latest'
         run: |
           mkdir -p binaries
-          curl -fLo /tmp/ffprobe.zip https://www.osxexperts.net/ffprobe9arm.zip
-          unzip -o /tmp/ffprobe.zip -d /tmp/ffprobe
-          mv /tmp/ffprobe/ffprobe binaries/ffprobe-aarch64-apple-darwin
-          chmod +x binaries/ffprobe-aarch64-apple-darwin
-          xattr -cr binaries/ffprobe-aarch64-apple-darwin
-          codesign -s - binaries/ffprobe-aarch64-apple-darwin
+          curl -fLo /tmp/mediainfo.tar.bz2 "https://mediaarea.net/download/binary/libmediainfo0/$MEDIAINFO_VERSION/MediaInfo_DLL_${MEDIAINFO_VERSION}_Mac_x86_64+arm64.tar.bz2"
+          echo "9fc43b0d9faa2556ecd67d2ec75fca67c29e884da82ea2a697974a9f17b078b1  /tmp/mediainfo.tar.bz2" | shasum -a 256 -c
+          tar -xjf /tmp/mediainfo.tar.bz2 -C /tmp
+          lipo /tmp/MediaInfoLib/libmediainfo.0.dylib -thin arm64 -output binaries/libmediainfo.0.dylib
+          codesign --force -s - binaries/libmediainfo.0.dylib
 
-      - name: Download ffprobe (Windows x64)
+      - name: Download MediaInfo (Windows x64)
         if: matrix.os == 'windows-latest'
         shell: bash
         run: |
           mkdir -p binaries
-          curl -fLo /tmp/ffmpeg.zip https://github.com/BtbN/FFmpeg-Builds/releases/download/latest/ffmpeg-master-latest-win64-lgpl.zip
-          unzip -o /tmp/ffmpeg.zip -d /tmp/ffmpeg
-          cp /tmp/ffmpeg/*/bin/ffprobe.exe binaries/ffprobe-x86_64-pc-windows-msvc.exe
+          curl -fLo /tmp/mediainfo.zip "https://mediaarea.net/download/binary/libmediainfo0/$MEDIAINFO_VERSION/MediaInfo_DLL_${MEDIAINFO_VERSION}_Windows_x64_WithoutInstaller.zip"
+          echo "846dc9c028ce8ca986b9123d20d0f62bd96f8ecf79bb0d0020c7aa106796121d  /tmp/mediainfo.zip" | sha256sum -c
+          unzip -o /tmp/mediainfo.zip MediaInfo.dll -d binaries
 
       - run: cargo packager --release
 
-      - name: Rename portable Windows binary
+      # The app can't read anything without MediaInfo.dll next to it, so the
+      # portable version is a .zip of both.
+      - name: Package portable Windows version
         if: matrix.os == 'windows-latest'
-        run: mv "target/release/video-info.exe" "target/release/Video Info.exe"
+        shell: bash
+        run: |
+          version=$(cargo metadata --no-deps --format-version 1 | jq -r '.packages[0].version')
+          mkdir portable
+          cp target/release/video-info.exe "portable/Video Info.exe"
+          cp -r binaries/MediaInfo.dll licenses portable
+          rm target/release/video-info.exe
+          cd portable
+          7z a "../target/release/video-info_${version}_x64-portable.zip" .
 
       - uses: actions/upload-artifact@v4
         with:
@@ -73,6 +85,7 @@ jobs:
             target/release/*.dmg
             target/release/*.exe
             target/release/*.msi
+            target/release/*.zip
           if-no-files-found: ignore
 
   merge:

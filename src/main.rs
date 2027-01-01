@@ -11,7 +11,9 @@
 //! and hand over to the event loop. The work lives in:
 //!
 //! - [`settings`]: what the Settings window persists, and where.
-//! - [`ffprobe`]: running ffprobe and deserializing its report.
+//! - [`mediainfo`]: reading a file with MediaInfo and making sense of its
+//!   report, including what it means when a file can't be read.
+//! - [`libmediainfo`]: loading the MediaInfo library and calling it.
 //! - [`file_kind`]: what a file's name suggests it holds.
 //! - [`report`]: turning that report into the rows the UI displays.
 //! - [`ui`]: pushing state into the Slint windows and handling their
@@ -21,10 +23,11 @@
 
 slint::include_modules!();
 
-mod ffprobe;
 mod file_kind;
+mod libmediainfo;
 #[cfg(target_os = "macos")]
 mod macos_open;
+mod mediainfo;
 mod report;
 mod settings;
 mod ui;

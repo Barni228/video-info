@@ -11,11 +11,13 @@ publish = false
 slint = { version = "1.19", features = ["unstable-winit-030"] }
 # os file-picker dialog
 rfd = "0.17"
+# Loads the MediaInfo library at runtime (see src/libmediainfo.rs).
+libloading = "0.8"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 copypasta = "0.10"
 # Update check: a blocking HTTP client, to match the background-thread
-# pattern the ffprobe call already uses. No async runtime involved.
+# pattern that reading a file already uses. No async runtime involved.
 ureq = "3"
 
 [build-dependencies]
@@ -32,12 +34,12 @@ before-packaging-command = "cargo build --release"
 icons = ["icons/512x512.png"]
 category = "Utility"
 
-# Bundled ffprobe so the app works without ffmpeg installed. The path here
-# omits the `-<target-triple>` suffix; cargo-packager appends it when
-# resolving the source file (see CI workflow, which downloads these before
-# `cargo packager` runs) and strips it back off when copying into the
-# package, placing the binary next to the app's own executable.
-external-binaries = ["binaries/ffprobe"]
+# The MediaInfo library, which does the actual reading of files, and its
+# license. CI downloads the library into `binaries/` before `cargo packager`
+# runs; see .github/workflows/release.yml. On Windows it has to sit next to
+# the executable, which is where resources go. macOS has its own place for
+# libraries, set below, and nothing there matches the `.dll` pattern.
+resources = ["binaries/*.dll", "licenses"]
 
 # Registers Video Inspector as an "Open With" option for these video/audio
 # extensions. On macOS this becomes CFBundleDocumentTypes in Info.plist; on
@@ -68,4 +70,5 @@ name = "Audio File"
 role = "viewer"
 
 [package.metadata.packager.macos]
+frameworks = ["binaries/libmediainfo.0.dylib"]
 minimum-system-version = "11.0"

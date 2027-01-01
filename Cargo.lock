@@ -4842,6 +4842,7 @@ name = "video-info"
 version = "0.6.0"
 dependencies = [
  "copypasta",
+ "libloading",
  "rfd",
  "serde",
  "serde_json",

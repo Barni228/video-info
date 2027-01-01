@@ -24,12 +24,12 @@ export component AppWindow inherits Window {
     in-out property <string> file-name: "";
     // The line under the Browse button: "Analyzing...", or the headline
     // of whatever went wrong. status-detail is the supporting line shown
-    // beneath it -- usually ffprobe's own words.
+    // beneath it, saying why.
     in-out property <string> status-text: "";
     in-out property <string> status-detail: "";
     in-out property <bool> is-error: false;
-    // Set instead of is-error when the file was readable but ffprobe
-    // complained on the way through, so the rows below may be wrong.
+    // Set instead of is-error when the file was readable but something is
+    // wrong with it, so the rows below may be wrong too.
     in-out property <bool> is-warning: false;
     in-out property <[InfoRow]> info-rows: [];
     // The same data as info-rows, flattened to "label: value" lines, for

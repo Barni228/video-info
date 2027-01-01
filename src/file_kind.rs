@@ -1,9 +1,9 @@
 //! What a file's name suggests it holds.
 //!
-//! Only ever a guess -- ffprobe is what actually decides whether a file is
-//! readable. It is used for the file picker's filters, and to word errors:
-//! a `.mp4` ffprobe rejects is a damaged video, whereas a `.pdf` it
-//! rejects was simply never video in the first place.
+//! Only ever a guess -- MediaInfo is what actually decides what a file is.
+//! It is used for the file picker's filters, and to word errors: a `.mp4`
+//! MediaInfo can't make sense of is a damaged video, whereas a `.pdf` was
+//! simply never video in the first place.
 
 use std::path::Path;
 

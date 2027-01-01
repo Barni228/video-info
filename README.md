@@ -1,13 +1,14 @@
 # Video Info
 
-A small, modern alternative to MediaInfo. Video Info is a lightweight
+A small, modern alternative to the MediaInfo app. Video Info is a lightweight
 desktop app that shows you the technical metadata of a video or audio
 file: container format, video/audio/subtitle codecs, resolution, bitrate,
 frame rate, duration, file size, and chapters.
 
 It's cross-platform (macOS and Windows), built in Rust with
-[Slint](https://slint.rs/) for the UI, and uses `ffprobe` under the
-hood to read the file.
+[Slint](https://slint.rs/) for the UI, and uses the
+[MediaInfo](https://mediaarea.net/en/MediaInfo) library under the hood
+to read the file.
 
 ## Features
 
@@ -20,8 +21,9 @@ hood to read the file.
   asked about subtitles, a GIF isn't asked about its sound track, and
   album art is reported as cover art rather than as a video track
 - Clear errors when a file can't be read: an unsupported file type, a
-  damaged video, a folder, or an empty file each say so plainly, with
-  `ffprobe`'s own words underneath
+  damaged video, a folder, or an empty file each say so plainly
+- Notices a file that was cut short, and roughly how much of it is there,
+  even when it still plays
 - Raw text view, and a Copy All button for pasting the report elsewhere
 - Light, Dark, and System themes (System = automatically decide)
 - Zoom controls (`Cmd`/`Ctrl` `+`/`-`/`0`) to scale the UI
@@ -31,16 +33,17 @@ hood to read the file.
 
 ## Requirements
 
-Released builds bundle `ffprobe` (part of [FFmpeg](https://ffmpeg.org/)),
-so no separate install is needed. If you build from source and skip the
-packaging step (`cargo run`), `ffprobe` must be installed and on your
-`PATH` instead.
+None for released builds: they bundle the MediaInfo library. If you build
+from source, you need to get it yourself — see
+[Building from source](#building-from-source).
 
 ## Installation
 
 Download the latest build for your platform from the
-[GitHub Releases](../../releases) page (`.dmg` for macOS, `.exe`/`.msi`
-for Windows).
+[GitHub Releases](../../releases) page: the `.dmg` for macOS, or the
+`-setup.exe` for Windows. There is also a `-portable.zip` for Windows that
+needs no installing. Extract all of it, and keep `MediaInfo.dll` next to
+the app.
 
 > **macOS builds are Apple Silicon only.** The released `.dmg` won't run
 > on an Intel Mac. Build from source on an Intel machine instead (see
@@ -92,16 +95,22 @@ to switch it off entirely.
 
 1. Install Rust via the [getting-started guide](https://www.rust-lang.org/learn/get-started).
 2. Clone this repository and change into it.
-3. Build and run:
+3. Get the MediaInfo library, which is loaded when the app runs. Either
+   put it in a `binaries` folder in the repository, which packaging needs
+   too:
+
+   - macOS: `binaries/libmediainfo.0.dylib`
+   - Windows: `binaries/MediaInfo.dll`
+
+   Both are in the "DLL" downloads at
+   [mediaarea.net](https://mediaarea.net/en/MediaInfo/Download);
+   [release.yml](.github/workflows/release.yml) has the exact links. Or,
+   on macOS, `brew install libmediainfo` is enough to run the app.
+4. Build and run:
    ```sh
-   cargo build --release
    cargo run --release
    ```
-4. To package a `.app`/`.dmg`/installer with a bundled `ffprobe`, place a
-   static `ffprobe` binary at `binaries/ffprobe-<target-triple>` (e.g.
-   `binaries/ffprobe-aarch64-apple-darwin`, or `.exe` on Windows) — see
-   [.github/workflows/release.yml](.github/workflows/release.yml) for
-   where CI downloads these from — then run:
+5. To package a `.dmg` or an installer, with the library in `binaries`:
    ```sh
    cargo install cargo-packager --locked
    cargo packager --release
@@ -109,6 +118,6 @@ to switch it off entirely.
 
 ## License
 
-Video Info is [MIT](LICENSE) licensed. Released builds bundle a separately
-licensed `ffprobe` binary (GPL on macOS, LGPL on Windows — see
-[.github/workflows/release.yml](.github/workflows/release.yml) for sources).
+Video Info is [MIT](LICENSE) licensed. Released builds bundle the
+MediaInfo library, which has [a license of its own](licenses/MediaInfo.txt)
+(BSD 2-Clause).

@@ -11,7 +11,7 @@ use winit::event::WindowEvent;
 
 use crate::file_kind::{AUDIO_EXTENSIONS, VIDEO_EXTENSIONS};
 use crate::settings::{self, Settings, SettingsStore, ThemeSetting, UpdateInterval};
-use crate::{AppWindow, InfoRow, SettingsWindow, Theme, ThemeMode, ffprobe, report, update};
+use crate::{AppWindow, InfoRow, SettingsWindow, Theme, ThemeMode, mediainfo, report, update};
 
 impl From<ThemeSetting> for ThemeMode {
     fn from(setting: ThemeSetting) -> Self {
@@ -132,12 +132,12 @@ pub fn analyze_file(app_weak: &Weak<AppWindow>, path: PathBuf) {
         app.set_raw_info_text(SharedString::new());
     }
 
-    // ffprobe takes long enough on large files to freeze the UI, so run it
-    // off the event loop and marshal the result back.
+    // Reading a file can take a while, on a slow or remote disk above all,
+    // so do it off the event loop and marshal the result back.
     let app_weak = app_weak.clone();
     std::thread::spawn(move || {
-        let result = ffprobe::run(&path)
-            .map(|probed| (report::rows(&path, &probed.report), probed.warning));
+        let result = mediainfo::run(&path)
+            .map(|analysis| (report::rows(&path, &analysis.report), analysis.warning));
         let _ = slint::invoke_from_event_loop(move || {
             let Some(app) = app_weak.upgrade() else {
                 return;
@@ -145,9 +145,9 @@ pub fn analyze_file(app_weak: &Weak<AppWindow>, path: PathBuf) {
             match result {
                 Ok((rows, warning)) => {
                     match warning {
-                        // The file was readable, but ffprobe grumbled on
-                        // the way through -- so show the rows, and say
-                        // they may not be the whole story.
+                        // The file was readable, but something is wrong
+                        // with it -- so show the rows, and say they may
+                        // not be the whole story.
                         Some(warning) => {
                             app.set_status_text(
                                 "This file has problems, but here's what could be read.".into(),
