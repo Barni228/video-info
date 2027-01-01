@@ -1,15 +1,13 @@
-//! Turning a MediaInfo report into the flat label/value rows the UI shows.
+//! Turning a MediaInfo report into what the UI shows: a one-line summary,
+//! and label/value rows grouped into sections.
 //!
-//! The row order here is the display order, top to bottom: file and
-//! container facts, then the video and audio tracks, then subtitles and
-//! chapters.
+//! The order here is the display order, top to bottom: file and container
+//! facts, then the video and audio tracks, then subtitles and chapters.
 //!
 //! Which of those sections appear depends on what the file turned out to
 //! be -- see [`Media`]. Reporting an absence is only worth a row where
 //! the thing could plausibly have been there: "No audio stream" says
 //! something about a movie, and nothing at all about a GIF.
-
-use std::path::Path;
 
 use slint::SharedString;
 
@@ -51,6 +49,10 @@ impl Media {
         }
     }
 
+    fn picture_title(self) -> &'static str {
+        if self.is_image() { "Image" } else { "Video" }
+    }
+
     fn is_image(self) -> bool {
         matches!(self, Self::Image { .. })
     }
@@ -62,40 +64,94 @@ impl Media {
     }
 }
 
-/// Builds the rows shown for `path`, whose analysis produced `report`.
-pub fn rows(path: &Path, report: &Report) -> Vec<InfoRow> {
-    let mut rows = Rows::default();
-    let media = Media::of(report);
-
-    if let Ok(metadata) = std::fs::metadata(path) {
-        rows.push("File size", human_size(metadata.len()));
-    }
-
-    if let Some(general) = report.general() {
-        rows.push_some("Container", general.format());
-        // A single still has no duration to speak of, though a GIF of one
-        // frame claims to have one, along with a bitrate derived from it.
-        if !media.is_still_image() {
-            rows.push_some("Duration", general.duration_secs().map(human_duration));
-            rows.push_some("Overall bitrate", general.bitrate_bps().map(human_bitrate));
-        }
-    }
-
-    picture_rows(&mut rows, report, media);
-    audio_rows(&mut rows, report, media);
-    subtitle_rows(&mut rows, report, media);
-    chapter_rows(&mut rows, report);
-
-    rows.into_vec()
+/// A group of rows about one aspect of the file.
+#[derive(Debug)]
+pub struct Section {
+    pub title: String,
+    pub rows: Vec<InfoRow>,
 }
 
-/// The same rows flattened to `label: value` lines, for the raw-text view
-/// and the Copy All button.
-pub fn as_text(rows: &[InfoRow]) -> String {
-    rows.iter()
-        .map(|row| format!("{}: {}", row.label, row.value))
+/// Builds the sections shown for a file of `size` bytes, whose analysis
+/// produced `report`.
+pub fn sections(report: &Report, size: Option<u64>) -> Vec<Section> {
+    let media = Media::of(report);
+    let chapters = report.chapters();
+    [
+        ("General".to_string(), general_rows(report, media, size)),
+        (
+            media.picture_title().to_string(),
+            picture_rows(report, media),
+        ),
+        ("Audio".to_string(), audio_rows(report, media)),
+        ("Subtitles".to_string(), subtitle_rows(report, media)),
+        (
+            format!("Chapters ({})", chapters.len()),
+            chapter_rows(&chapters),
+        ),
+    ]
+    .into_iter()
+    .map(|(title, Rows(rows))| Section { title, rows })
+    .filter(|section| !section.rows.is_empty())
+    .collect()
+}
+
+/// What people most often want to know, in one line: `4K · H.265 · HDR10 ·
+/// 5.1 · 2:01:24 · 14.2 GB`.
+pub fn summary(report: &Report, size: Option<u64>) -> String {
+    let media = Media::of(report);
+    let picture = picture(report).filter(|_| media != Media::Audio);
+    let audio = report.first_of(TrackKind::Audio);
+    let subtitle = report.first_of(TrackKind::Text);
+    // Whatever the file is mostly made of.
+    let main = picture.or(audio).or(subtitle);
+
+    let mut facts = vec![
+        picture.and_then(|picture| match media {
+            Media::Movie => picture.short_resolution(),
+            _ => picture.resolution(),
+        }),
+        main.and_then(Track::codec).map(|codec| short_name(&codec)),
+        picture.and_then(Track::short_hdr),
+        picture
+            .filter(|_| media.is_image())
+            .and_then(animated_frame_count)
+            .map(|frames| format!("{frames} frames")),
+        audio.and_then(Track::channels),
+    ];
+    if media == Media::Audio {
+        facts.push(audio.and_then(Track::sample_rate_hz).map(human_sample_rate));
+        facts.push(audio.and_then(audio_bit_depth));
+    }
+    facts.push(duration(report, media));
+    facts.push(size.map(human_size));
+
+    let facts: Vec<String> = facts.into_iter().flatten().collect();
+    facts.join(" \u{b7} ")
+}
+
+/// A codec's name without the brand or abbreviation after it: `H.265` for
+/// `H.265 (HEVC)`.
+fn short_name(codec: &str) -> String {
+    codec.split(" (").next().unwrap_or(codec).to_string()
+}
+
+/// The sections as plain text, for the raw-text view and the Copy button.
+pub fn as_text(sections: &[Section]) -> String {
+    sections
+        .iter()
+        .map(|section| {
+            let rows = section.rows.iter().map(|row| {
+                if row.label.is_empty() {
+                    row.value.to_string()
+                } else {
+                    format!("{}: {}", row.label, row.value)
+                }
+            });
+            let lines: Vec<String> = std::iter::once(section.title.clone()).chain(rows).collect();
+            lines.join("\n")
+        })
         .collect::<Vec<_>>()
-        .join("\n")
+        .join("\n\n")
 }
 
 /// A growing list of rows. `push_some` keeps the callers below to one line
@@ -118,43 +174,65 @@ impl Rows {
         }
     }
 
-    fn into_vec(self) -> Vec<InfoRow> {
-        self.0
+    /// A section with a single thing to say, and so no label to say it
+    /// under.
+    fn note(text: &str) -> Self {
+        let mut rows = Self::default();
+        rows.push("", text);
+        rows
     }
 }
 
-/// The moving-picture section. For an audio file this is skipped
-/// entirely -- bar a line for its cover art, which is the one picture
-/// worth mentioning there.
-fn picture_rows(rows: &mut Rows, report: &Report, media: Media) {
-    if media == Media::Audio {
-        if let Some(cover) = report.cover_art() {
-            rows.push_some("Cover art", describe_cover_art(cover));
+fn general_rows(report: &Report, media: Media, size: Option<u64>) -> Rows {
+    let mut rows = Rows::default();
+    rows.push_some("File size", size.map(human_size));
+    if let Some(general) = report.general() {
+        rows.push_some("Container", general.format());
+        rows.push_some("Duration", duration(report, media));
+        if !media.is_still_image() {
+            rows.push_some("Overall bitrate", general.bitrate_bps().map(human_bitrate));
         }
-        return;
     }
+    // The one picture worth mentioning in an audio file.
+    if media == Media::Audio {
+        rows.push_some("Cover art", report.cover_art().and_then(describe_cover_art));
+    }
+    rows
+}
 
-    let Some(picture) = report
+/// How long the file plays for. A single still has no duration to speak
+/// of, though a GIF of one frame claims to have one.
+fn duration(report: &Report, media: Media) -> Option<String> {
+    report
+        .general()
+        .filter(|_| !media.is_still_image())
+        .and_then(Track::duration_secs)
+        .map(human_duration)
+}
+
+/// The file's video track, or the picture that is the whole file.
+fn picture(report: &Report) -> Option<&Track> {
+    report
         .first_of(TrackKind::Video)
         .or_else(|| report.still_image())
-    else {
-        // Only a movie can be missing its video: a picture file that got
-        // this far has frames by definition.
-        rows.push("Video", "No video stream found");
-        return;
+}
+
+fn picture_rows(report: &Report, media: Media) -> Rows {
+    let mut rows = Rows::default();
+    // An audio file has no picture to speak of: see `general_rows` for its
+    // cover art.
+    let Some(picture) = picture(report).filter(|_| media != Media::Audio) else {
+        return rows;
     };
 
-    // A still image has no video track to speak of, so its frames are
-    // labelled for what they are.
-    let codec_label = if media.is_image() {
-        "Image format"
-    } else {
-        "Video codec"
-    };
-    rows.push_some(codec_label, picture.codec());
-    rows.push_some("Profile", picture.profile());
-    rows.push_some("Resolution", picture.resolution());
-    rows.push_some("Aspect ratio", picture.aspect_ratio());
+    // A still image has no video track to speak of, so it is labelled for
+    // what it is.
+    let codec_label = if media.is_image() { "Format" } else { "Codec" };
+    rows.push_some(codec_label, describe_codec(picture));
+    rows.push_some(
+        "Resolution",
+        with_note(picture.resolution(), picture.aspect_ratio()),
+    );
     if media.is_image() {
         rows.push_some(
             "Frames",
@@ -172,10 +250,40 @@ fn picture_rows(rows: &mut Rows, report: &Report, media: Media) {
     rows.push_some("Pixel format", picture.pixel_format());
     rows.push_some("Bit depth", picture.bit_depth().map(human_bit_depth));
     rows.push_some("Color", picture.color());
-    rows.push_some("HDR", picture.hdr());
+    rows.push_some("HDR", describe_hdr(picture));
     rows.push_some("Mastering display", picture.mastering_display());
-    rows.push_some("Peak brightness", picture.peak_brightness());
-    rows.push_some("Video bitrate", picture.bitrate_bps().map(human_bitrate));
+    rows.push_some("Bitrate", picture.bitrate_bps().map(human_bitrate));
+    rows
+}
+
+/// e.g. `H.265 (HEVC), Main 10`.
+fn describe_codec(picture: &Track) -> Option<String> {
+    let codec = picture.codec()?;
+    Some(match picture.profile() {
+        // VP9 and AV1 number theirs, which means nothing without the word.
+        Some(profile) if profile.bytes().all(|b| b.is_ascii_digit()) => {
+            format!("{codec}, profile {profile}")
+        }
+        Some(profile) => format!("{codec}, {profile}"),
+        None => codec,
+    })
+}
+
+/// e.g. `HDR10, peak 1000 nits (frame average up to 400)`.
+fn describe_hdr(picture: &Track) -> Option<String> {
+    let hdr = picture.hdr()?;
+    Some(match picture.peak_brightness() {
+        Some(peak) => format!("{hdr}, peak {peak}"),
+        None => hdr,
+    })
+}
+
+/// `text` with `note` after it in brackets, if there is one.
+fn with_note(text: Option<String>, note: Option<&str>) -> Option<String> {
+    Some(match (text?, note) {
+        (text, Some(note)) => format!("{text} ({note})"),
+        (text, None) => text,
+    })
 }
 
 /// The frame count of a picture that actually moves, or `None` for a
@@ -186,52 +294,43 @@ fn animated_frame_count(picture: &Track) -> Option<u64> {
 
 /// e.g. `600 x 600 (JPEG)`, for the picture embedded in an audio file.
 fn describe_cover_art(cover: &Track) -> Option<String> {
-    match (cover.resolution(), cover.codec()) {
-        (Some(resolution), Some(codec)) => Some(format!("{resolution} ({codec})")),
-        (resolution, codec) => resolution.or(codec),
-    }
+    let codec = cover.codec();
+    with_note(cover.resolution(), codec.as_deref()).or(codec)
 }
 
 /// The sound. One track gets a row for each detail; several get a row
 /// each, or they would fill the window.
-fn audio_rows(rows: &mut Rows, report: &Report, media: Media) {
+fn audio_rows(report: &Report, media: Media) -> Rows {
     let tracks: Vec<&Track> = report.tracks_of(TrackKind::Audio).collect();
     match tracks[..] {
-        [] => {
-            // A picture format has no sound track to be missing.
-            if media == Media::Movie {
-                rows.push("Audio", "No audio stream found");
-            }
-        }
+        // Only a movie can be missing its sound.
+        [] if media == Media::Movie => Rows::note("None"),
         [audio] => {
-            rows.push_some("Audio codec", audio.codec());
-            rows.push_some("Audio language", audio.language());
-            rows.push_some("Sample rate", audio.sample_rate_hz().map(human_sample_rate));
+            let mut rows = Rows::default();
+            rows.push_some("Codec", audio.codec());
+            rows.push_some("Language", audio.language());
             rows.push_some("Channels", audio.channels());
-            rows.push_some("Audio bit depth", audio_bit_depth(audio));
-            rows.push_some("Audio bitrate", audio.bitrate_bps().map(human_bitrate));
+            rows.push_some("Sample rate", audio.sample_rate_hz().map(human_sample_rate));
+            rows.push_some("Bit depth", audio_bit_depth(audio));
+            rows.push_some("Bitrate", audio.bitrate_bps().map(human_bitrate));
+            rows
         }
-        _ => {
-            for (index, audio) in tracks.into_iter().enumerate() {
-                rows.push(format!("Audio track {}", index + 1), describe_audio(audio));
-            }
-        }
+        _ => track_rows(&tracks, describe_audio),
     }
 }
 
-/// e.g. `AAC LC, Stereo, 48000 Hz, 192 kb/s (English) - Commentary`,
-/// dropping whichever parts the file doesn't carry.
+/// e.g. `AAC LC, Stereo, 48 kHz, 192 kb/s`, dropping whichever parts the
+/// file doesn't carry.
 fn describe_audio(audio: &Track) -> String {
-    let codec = audio.codec().unwrap_or("Unknown format".into());
     let details = [
-        Some(codec),
+        Some(codec_or_unknown(audio)),
         audio.channels(),
         audio.sample_rate_hz().map(human_sample_rate),
         audio_bit_depth(audio),
         audio.bitrate_bps().map(human_bitrate),
     ];
     let details: Vec<String> = details.into_iter().flatten().collect();
-    with_language_and_title(details.join(", "), audio)
+    details.join(", ")
 }
 
 fn audio_bit_depth(audio: &Track) -> Option<String> {
@@ -241,63 +340,50 @@ fn audio_bit_depth(audio: &Track) -> Option<String> {
         .map(human_bit_depth)
 }
 
-/// Adds what tells `track` apart from others of its kind.
-fn with_language_and_title(mut description: String, track: &Track) -> String {
-    if let Some(language) = track.language() {
-        description.push_str(&format!(" ({language})"));
-    }
-    if let Some(title) = track.title() {
-        description.push_str(&format!(" - {title}"));
-    }
-    description
-}
-
-fn subtitle_rows(rows: &mut Rows, report: &Report, media: Media) {
+fn subtitle_rows(report: &Report, media: Media) -> Rows {
     let subtitles: Vec<&Track> = report.tracks_of(TrackKind::Text).collect();
-    if subtitles.is_empty() {
-        // Worth saying for a movie, where subtitles might have been
-        // expected. An audio file or a GIF can't carry them at all.
-        if media == Media::Movie {
-            rows.push("Subtitles", "None");
-        }
-        return;
+    // Worth saying for a movie, where subtitles might have been expected.
+    // An audio file or a GIF can't carry them at all.
+    if subtitles.is_empty() && media == Media::Movie {
+        return Rows::note("None");
     }
-
-    for (index, subtitle) in subtitles.iter().enumerate() {
-        rows.push(
-            format!("Subtitle track {}", index + 1),
-            describe_subtitle(subtitle),
-        );
-    }
+    track_rows(&subtitles, codec_or_unknown)
 }
 
-/// e.g. `SubRip (English) - Forced`, dropping whichever parts the file
-/// doesn't carry.
-fn describe_subtitle(subtitle: &Track) -> String {
-    let codec = subtitle.codec().unwrap_or("Unknown format".into());
-    with_language_and_title(codec, subtitle)
+fn codec_or_unknown(track: &Track) -> String {
+    track.codec().unwrap_or("Unknown format".into())
 }
 
-fn chapter_rows(rows: &mut Rows, report: &Report) {
-    let chapters = report.chapters();
-    if chapters.is_empty() {
-        return;
-    }
-
-    rows.push("Chapters", chapters.len().to_string());
-    for (index, chapter) in chapters.iter().enumerate() {
+/// A row for each of several tracks of one kind, labelled with what tells
+/// them apart: `1. English`, and then `describe`'s account of it, with the
+/// track's title at the end.
+fn track_rows(tracks: &[&Track], describe: fn(&Track) -> String) -> Rows {
+    let mut rows = Rows::default();
+    for (index, track) in tracks.iter().enumerate() {
         let number = index + 1;
+        let label = match track.language() {
+            Some(language) => format!("{number}. {language}"),
+            None => format!("Track {number}"),
+        };
+        let mut description = describe(track);
+        if let Some(title) = track.title() {
+            description.push_str(&format!(" - {title}"));
+        }
+        rows.push(label, description);
+    }
+    rows
+}
+
+fn chapter_rows(chapters: &[Chapter]) -> Rows {
+    let mut rows = Rows::default();
+    for (index, chapter) in chapters.iter().enumerate() {
         let title = chapter
             .title
             .clone()
-            .unwrap_or_else(|| format!("Chapter {number}"));
-        // The leading spaces indent each chapter under the count above --
-        // in the raw-text view as well as in the row list.
-        rows.push(
-            format!("  {number}"),
-            format!("{title} ({})", chapter_range(chapter)),
-        );
+            .unwrap_or_else(|| format!("Chapter {}", index + 1));
+        rows.push(chapter_range(chapter), title);
     }
+    rows
 }
 
 fn chapter_range(chapter: &Chapter) -> String {
@@ -308,14 +394,14 @@ fn chapter_range(chapter: &Chapter) -> String {
     }
 }
 
-/// `HH:MM:SS`, dropping the hours for anything under an hour.
+/// `H:MM:SS`, dropping the hours for anything under an hour.
 fn human_duration(secs: f64) -> String {
     let total = secs.round() as u64;
     let (hours, minutes, secs) = (total / 3600, (total % 3600) / 60, total % 60);
     if hours > 0 {
-        format!("{hours:02}:{minutes:02}:{secs:02}")
+        format!("{hours}:{minutes:02}:{secs:02}")
     } else {
-        format!("{minutes:02}:{secs:02}")
+        format!("{minutes}:{secs:02}")
     }
 }
 
@@ -329,17 +415,37 @@ fn human_size(bytes: u64) -> String {
         size /= 1024.0;
         unit += 1;
     }
-    format!("{size:.2} {}", UNITS[unit])
+    format!("{} {}", three_digits(size), UNITS[unit])
 }
 
-/// MediaInfo reports bitrates in bits per second; kb/s is what people
-/// reading them expect.
+/// Three digits are plenty to go by: `1.44`, `14.2`, `144`. Zeros at the
+/// end of a fraction are dropped.
+fn three_digits(number: f64) -> String {
+    let decimals = match number {
+        n if n < 10.0 => 2,
+        n if n < 100.0 => 1,
+        _ => 0,
+    };
+    let text = format!("{number:.decimals$}");
+    if decimals == 0 {
+        return text;
+    }
+    text.trim_end_matches('0').trim_end_matches('.').to_string()
+}
+
+/// `640 kb/s`, or `8.7 Mb/s` once the number gets long.
 fn human_bitrate(bits_per_sec: f64) -> String {
-    format!("{:.0} kb/s", bits_per_sec / 1000.0)
+    let kilobits = (bits_per_sec / 1000.0).round();
+    if kilobits < 1000.0 {
+        format!("{kilobits} kb/s")
+    } else {
+        format!("{:.1} Mb/s", bits_per_sec / 1_000_000.0)
+    }
 }
 
+/// e.g. `44.1 kHz`, or `48 kHz`.
 fn human_sample_rate(hz: f64) -> String {
-    format!("{hz} Hz")
+    format!("{} kHz", hz / 1000.0)
 }
 
 fn human_bit_depth(bits: f64) -> String {
@@ -358,25 +464,18 @@ mod tests {
             .expect("test report should deserialize")
     }
 
-    fn labels(report: &Report) -> Vec<String> {
-        let media = Media::of(report);
-        let mut rows = Rows::default();
-        picture_rows(&mut rows, report, media);
-        audio_rows(&mut rows, report, media);
-        subtitle_rows(&mut rows, report, media);
-        rows.into_vec()
+    fn titles(report: &Report) -> Vec<String> {
+        sections(report, None)
             .into_iter()
-            .map(|row| row.label.to_string())
+            .map(|section| section.title)
             .collect()
     }
 
-    fn value_of(report: &Report, label: &str) -> Option<String> {
-        let media = Media::of(report);
-        let mut rows = Rows::default();
-        picture_rows(&mut rows, report, media);
-        audio_rows(&mut rows, report, media);
-        subtitle_rows(&mut rows, report, media);
-        rows.into_vec()
+    fn value_of(report: &Report, title: &str, label: &str) -> Option<String> {
+        sections(report, None)
+            .into_iter()
+            .find(|section| section.title == title)?
+            .rows
             .into_iter()
             .find(|row| row.label == label)
             .map(|row| row.value.to_string())
@@ -389,61 +488,76 @@ mod tests {
             { "@type": "Video", "Format": "AVC" },
         ]));
         assert_eq!(Media::of(&movie), Media::Movie);
-        let labels = labels(&movie);
-        assert!(labels.contains(&"Audio".to_string()));
-        assert!(labels.contains(&"Subtitles".to_string()));
+        assert_eq!(titles(&movie), ["General", "Video", "Audio", "Subtitles"]);
+        assert_eq!(value_of(&movie, "Audio", "").as_deref(), Some("None"));
+        assert_eq!(value_of(&movie, "Subtitles", "").as_deref(), Some("None"));
     }
 
     #[test]
     fn a_gif_is_not_asked_about_sound_or_subtitles() {
         let gif = report(json!([
-            { "@type": "General", "Format": "GIF" },
-            { "@type": "Video", "Format": "GIF", "FrameCount": "30" },
+            { "@type": "General", "Format": "GIF", "Duration": "2.000" },
+            {
+                "@type": "Video", "Format": "GIF", "FrameCount": "30",
+                "Width": "320", "Height": "180",
+            },
         ]));
         assert_eq!(Media::of(&gif), Media::Image { animated: true });
-        let labels = labels(&gif);
-        assert!(!labels.contains(&"Audio".to_string()));
-        assert!(!labels.contains(&"Subtitles".to_string()));
-        // It does move, so its rate is worth reporting.
-        assert!(labels.contains(&"Frames".to_string()));
+        assert_eq!(titles(&gif), ["General", "Image"]);
+        // It does move, so its frames are worth reporting.
+        assert_eq!(value_of(&gif, "Image", "Frames").as_deref(), Some("30"));
+        assert_eq!(
+            summary(&gif, Some(2048)),
+            "320 x 180 \u{b7} GIF \u{b7} 30 frames \u{b7} 0:02 \u{b7} 2 KB"
+        );
     }
 
     #[test]
     fn a_gif_of_one_frame_is_a_still_image() {
         let still = report(json!([
-            { "@type": "General", "Format": "GIF" },
+            { "@type": "General", "Format": "GIF", "Duration": "0.030" },
             { "@type": "Video", "Format": "GIF", "FrameRate": "33.333", "FrameCount": "1" },
         ]));
         assert_eq!(Media::of(&still), Media::Image { animated: false });
-        let labels = labels(&still);
-        assert!(!labels.contains(&"Frame rate".to_string()));
-        assert!(!labels.contains(&"Frames".to_string()));
-        assert!(labels.contains(&"Image format".to_string()));
+        assert_eq!(value_of(&still, "Image", "Format").as_deref(), Some("GIF"));
+        assert_eq!(value_of(&still, "Image", "Frame rate"), None);
+        assert_eq!(value_of(&still, "Image", "Frames"), None);
+        assert_eq!(value_of(&still, "General", "Duration"), None);
     }
 
     #[test]
     fn a_picture_file_is_a_still_image() {
         let still = report(json!([
             { "@type": "General", "Format": "PNG" },
-            { "@type": "Image", "Format": "PNG", "Width": "320", "Height": "180" },
+            {
+                "@type": "Image", "Format": "PNG", "Width": "320", "Height": "180",
+                "DisplayAspectRatio_String": "16:9",
+            },
         ]));
         assert_eq!(Media::of(&still), Media::Image { animated: false });
-        assert_eq!(value_of(&still, "Image format").as_deref(), Some("PNG"));
-        assert_eq!(value_of(&still, "Resolution").as_deref(), Some("320 x 180"));
-        assert_eq!(value_of(&still, "Cover art"), None);
+        assert_eq!(value_of(&still, "Image", "Format").as_deref(), Some("PNG"));
+        assert_eq!(
+            value_of(&still, "Image", "Resolution").as_deref(),
+            Some("320 x 180 (16:9)")
+        );
+        assert_eq!(value_of(&still, "General", "Cover art"), None);
     }
 
     #[test]
     fn an_audio_file_is_not_asked_about_video_or_subtitles() {
         let audio = report(json!([
-            { "@type": "General", "Format": "MPEG Audio" },
-            { "@type": "Audio", "Format": "MPEG Audio" },
+            { "@type": "General", "Format": "FLAC", "Duration": "225" },
+            {
+                "@type": "Audio", "Format": "FLAC", "Channels": "2",
+                "SamplingRate": "96000", "BitDepth": "24", "Compression_Mode": "Lossless",
+            },
         ]));
         assert_eq!(Media::of(&audio), Media::Audio);
-        let labels = labels(&audio);
-        assert!(!labels.contains(&"Video".to_string()));
-        assert!(!labels.contains(&"Subtitles".to_string()));
-        assert!(labels.contains(&"Audio codec".to_string()));
+        assert_eq!(titles(&audio), ["General", "Audio"]);
+        assert_eq!(
+            summary(&audio, None),
+            "FLAC \u{b7} Stereo \u{b7} 96 kHz \u{b7} 24-bit \u{b7} 3:45"
+        );
     }
 
     #[test]
@@ -454,11 +568,9 @@ mod tests {
             { "@type": "Image", "Format": "JPEG", "Width": "600", "Height": "600" },
         ]));
         assert_eq!(Media::of(&with_cover), Media::Audio);
-        let labels = labels(&with_cover);
-        assert!(!labels.contains(&"Image format".to_string()));
-        assert!(!labels.contains(&"Resolution".to_string()));
+        assert_eq!(titles(&with_cover), ["General", "Audio"]);
         assert_eq!(
-            value_of(&with_cover, "Cover art").as_deref(),
+            value_of(&with_cover, "General", "Cover art").as_deref(),
             Some("600 x 600 (JPEG)")
         );
     }
@@ -477,18 +589,18 @@ mod tests {
             {
                 "@type": "Audio", "Format": "FLAC", "Channels": "2",
                 "SamplingRate": "48000", "BitDepth": "24", "Compression_Mode": "Lossless",
-                "Language": "uk", "Language_String": "Ukrainian", "Title": "Dub",
+                "Title": "Dub",
             },
         ]));
         assert_eq!(
-            value_of(&dubbed, "Audio track 1").as_deref(),
-            Some("AC-3, 5.1, 48000 Hz, 448 kb/s (English)")
+            value_of(&dubbed, "Audio", "1. English").as_deref(),
+            Some("AC-3, 5.1, 48 kHz, 448 kb/s")
         );
         assert_eq!(
-            value_of(&dubbed, "Audio track 2").as_deref(),
-            Some("FLAC, Stereo, 48000 Hz, 24-bit (Ukrainian) - Dub")
+            value_of(&dubbed, "Audio", "Track 2").as_deref(),
+            Some("FLAC, Stereo, 48 kHz, 24-bit - Dub")
         );
-        assert_eq!(value_of(&dubbed, "Audio codec"), None);
+        assert_eq!(value_of(&dubbed, "Audio", "Codec"), None);
     }
 
     #[test]
@@ -501,12 +613,11 @@ mod tests {
                 "Language": "en", "Language_String": "English",
             },
         ]));
-        assert_eq!(value_of(&movie, "Audio codec").as_deref(), Some("AAC"));
-        assert_eq!(
-            value_of(&movie, "Audio language").as_deref(),
-            Some("English")
-        );
-        assert_eq!(value_of(&movie, "Audio track 1"), None);
+        let audio = |label| value_of(&movie, "Audio", label);
+        assert_eq!(audio("Codec").as_deref(), Some("AAC"));
+        assert_eq!(audio("Language").as_deref(), Some("English"));
+        assert_eq!(audio("Sample rate").as_deref(), Some("44.1 kHz"));
+        assert_eq!(audio("1. English"), None);
     }
 
     #[test]
@@ -515,16 +626,45 @@ mod tests {
             report(json!([
                 { "@type": "General", "Format": "Matroska" },
                 {
-                    "@type": "Video", "Format": "HEVC", "BitDepth": "10",
+                    "@type": "Video", "Format": "HEVC", "Format_Profile": "Main 10",
                     "colour_primaries": "BT.2020", "transfer_characteristics": transfer,
+                    "MaxCLL": "1000",
                 },
             ]))
         };
         let hdr = video("HLG");
-        assert_eq!(value_of(&hdr, "HDR").as_deref(), Some("HLG"));
-        assert_eq!(value_of(&hdr, "Color").as_deref(), Some("BT.2020, HLG"));
-        assert_eq!(value_of(&hdr, "Bit depth").as_deref(), Some("10-bit"));
-        assert!(!labels(&video("BT.709")).contains(&"HDR".to_string()));
+        assert_eq!(
+            value_of(&hdr, "Video", "HDR").as_deref(),
+            Some("HLG, peak 1000 nits")
+        );
+        assert_eq!(
+            value_of(&hdr, "Video", "Color").as_deref(),
+            Some("BT.2020, HLG")
+        );
+        assert_eq!(
+            value_of(&hdr, "Video", "Codec").as_deref(),
+            Some("H.265 (HEVC), Main 10")
+        );
+        assert_eq!(value_of(&video("BT.709"), "Video", "HDR"), None);
+    }
+
+    #[test]
+    fn sums_up_a_movie_in_one_line() {
+        let movie = report(json!([
+            { "@type": "General", "Format": "Matroska", "Duration": "7284" },
+            {
+                "@type": "Video", "Format": "HEVC", "Width": "3840", "Height": "1600",
+                "HDR_Format": "SMPTE ST 2086", "HDR_Format_Compatibility": "HDR10",
+            },
+            {
+                "@type": "Audio", "Format": "AC-3", "Channels": "6",
+                "ChannelLayout": "L R C LFE Ls Rs",
+            },
+        ]));
+        assert_eq!(
+            summary(&movie, Some(15_247_000_000)),
+            "4K \u{b7} H.265 \u{b7} HDR10 \u{b7} 5.1 \u{b7} 2:01:24 \u{b7} 14.2 GB"
+        );
     }
 
     #[test]
@@ -537,32 +677,62 @@ mod tests {
                 "Language": "en", "Language_String": "English",
             },
         ]));
-        assert!(!labels(&subtitled).contains(&"Subtitles".to_string()));
         assert_eq!(
-            value_of(&subtitled, "Subtitle track 1").as_deref(),
-            Some("SubRip (English) - Forced")
+            value_of(&subtitled, "Subtitles", "1. English").as_deref(),
+            Some("SubRip - Forced")
+        );
+    }
+
+    #[test]
+    fn plain_text_keeps_the_sections_apart() {
+        let movie = report(json!([
+            { "@type": "General", "Format": "MP4", "Duration": "90" },
+            { "@type": "Video", "Format": "AVC" },
+            { "@type": "Menu", "extra": {
+                "_00_00_00_000": "Intro", "_00_01_00_000": "The end",
+            }},
+        ]));
+        assert_eq!(
+            as_text(&sections(&movie, Some(1024))),
+            "General\nFile size: 1 KB\nContainer: MP4\nDuration: 1:30\n\n\
+             Video\nCodec: H.264 (AVC)\n\n\
+             Audio\nNone\n\n\
+             Subtitles\nNone\n\n\
+             Chapters (2)\n0:00 - 1:00: Intro\n1:00 - 1:30: The end"
         );
     }
 
     #[test]
     fn formats_durations() {
-        assert_eq!(human_duration(0.0), "00:00");
-        assert_eq!(human_duration(61.4), "01:01");
-        assert_eq!(human_duration(3599.6), "01:00:00");
-        assert_eq!(human_duration(7284.0), "02:01:24");
+        assert_eq!(human_duration(0.0), "0:00");
+        assert_eq!(human_duration(61.4), "1:01");
+        assert_eq!(human_duration(3599.6), "1:00:00");
+        assert_eq!(human_duration(7284.0), "2:01:24");
     }
 
     #[test]
     fn formats_sizes() {
-        assert_eq!(human_size(0), "0.00 B");
-        assert_eq!(human_size(1023), "1023.00 B");
-        assert_eq!(human_size(1024), "1.00 KB");
-        assert_eq!(human_size(1_610_612_736), "1.50 GB");
+        assert_eq!(human_size(0), "0 B");
+        assert_eq!(human_size(1000), "1000 B");
+        assert_eq!(human_size(1024), "1 KB");
+        assert_eq!(human_size(175_102), "171 KB");
+        assert_eq!(human_size(3_621_742), "3.45 MB");
+        assert_eq!(human_size(1_610_612_736), "1.5 GB");
+        assert_eq!(human_size(15_247_000_000), "14.2 GB");
     }
 
     #[test]
     fn formats_bitrates() {
         assert_eq!(human_bitrate(0.0), "0 kb/s");
-        assert_eq!(human_bitrate(5_432_100.0), "5432 kb/s");
+        assert_eq!(human_bitrate(447_800.0), "448 kb/s");
+        assert_eq!(human_bitrate(999_900.0), "1.0 Mb/s");
+        assert_eq!(human_bitrate(8_693_000.0), "8.7 Mb/s");
+    }
+
+    #[test]
+    fn formats_sample_rates() {
+        assert_eq!(human_sample_rate(44_100.0), "44.1 kHz");
+        assert_eq!(human_sample_rate(48_000.0), "48 kHz");
+        assert_eq!(human_sample_rate(11_025.0), "11.025 kHz");
     }
 }

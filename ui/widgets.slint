@@ -1,5 +1,12 @@
 import { Theme } from "theme.slint";
 
+// The controls used in both windows, drawn in the app's own colors. The
+// std-widgets versions come in neutral greys and an accent color of their
+// own, and offer no way to change either.
+//
+// Sizes are in rem, i.e. relative to the window's default-font-size, so
+// they follow the font-size setting and the zoom level by themselves.
+
 // A run of text the user can select and copy. It looks like a Text, but is
 // a read-only TextInput -- the only way to make text selectable in Slint.
 // Everything about a real TextInput still applies, so callers set
@@ -9,4 +16,423 @@ export component SelectableText inherits TextInput {
     single-line: false;
     wrap: word-wrap;
     color: Theme.text-color;
+    selection-background-color: Theme.accent-color;
+    selection-foreground-color: Theme.on-accent-color;
+}
+
+// The outline around whichever control has the keyboard focus.
+component FocusRing inherits Rectangle {
+    in property <bool> shown;
+
+    border-width: root.shown ? 2px : 0px;
+    border-color: Theme.accent-color;
+}
+
+export component ThemedButton {
+    in property <string> text;
+    // The one thing to do next, as opposed to something one could do.
+    in property <bool> primary: false;
+    callback clicked();
+
+    min-width: label.preferred-width + 2rem;
+    min-height: 2rem;
+    horizontal-stretch: 0;
+    vertical-stretch: 0;
+    forward-focus: focus;
+
+    accessible-role: button;
+    accessible-label: root.text;
+    accessible-action-default => { root.clicked(); }
+
+    focus := FocusScope {
+        key-pressed(event) => {
+            if (event.text == Key.Return || event.text == Key.Space) {
+                root.clicked();
+                return accept;
+            }
+            return reject;
+        }
+    }
+
+    touch := TouchArea {
+        clicked => { root.clicked(); }
+    }
+
+    Rectangle {
+        border-radius: 0.5rem;
+        background: root.primary
+            ? (touch.has-hover ? Theme.accent-hover-color : Theme.accent-color)
+            : (touch.has-hover ? Theme.control-hover-background : Theme.control-background);
+        opacity: touch.pressed ? 0.7 : 1.0;
+    }
+
+    label := Text {
+        text: root.text;
+        color: root.primary ? Theme.on-accent-color : Theme.text-color;
+        font-weight: root.primary ? 600 : 400;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+    }
+
+    FocusRing {
+        shown: focus.has-focus;
+        border-radius: 0.5rem;
+    }
+}
+
+// An icon that puts one setting back to its default. Pointing at it says
+// what that is.
+export component ResetButton {
+    in property <string> default-value;
+    callback clicked();
+
+    width: 1.75rem;
+    height: 1.75rem;
+    forward-focus: focus;
+
+    accessible-role: button;
+    accessible-label: "Reset to " + root.default-value;
+    accessible-action-default => { root.clicked(); }
+
+    focus := FocusScope {
+        // Most of the time there is nothing to reset, and so no button.
+        enabled: root.visible;
+
+        key-pressed(event) => {
+            if (event.text == Key.Return || event.text == Key.Space) {
+                root.clicked();
+                return accept;
+            }
+            return reject;
+        }
+    }
+
+    touch := TouchArea {
+        clicked => { root.clicked(); }
+
+        Tooltip {
+            Rectangle {
+                background: Theme.control-background;
+                border-radius: 0.35rem;
+                border-width: 1px;
+                border-color: Theme.border-color;
+
+                HorizontalLayout {
+                    padding: 0.35rem;
+                    padding-left: 0.6rem;
+                    padding-right: 0.6rem;
+
+                    Text {
+                        text: "Reset to " + root.default-value;
+                        color: Theme.text-color;
+                        font-size: 0.8rem;
+                    }
+                }
+            }
+        }
+    }
+
+    Rectangle {
+        border-radius: 0.4rem;
+        background: touch.has-hover ? Theme.control-hover-background : Theme.control-background;
+        opacity: touch.pressed ? 0.7 : 1.0;
+    }
+
+    Image {
+        width: 1.1rem;
+        height: 1.1rem;
+        source: @image-url("icons/reset.svg");
+        colorize: touch.has-hover ? Theme.accent-color : Theme.secondary-text-color;
+    }
+
+    FocusRing {
+        shown: focus.has-focus;
+        border-radius: 0.4rem;
+    }
+}
+
+export component ThemedSwitch {
+    in property <string> label;
+    in-out property <bool> checked;
+    callback toggled();
+
+    width: 2.75rem;
+    height: 1.5rem;
+    forward-focus: focus;
+
+    accessible-role: switch;
+    accessible-label: root.label;
+    accessible-checkable: true;
+    accessible-checked: root.checked;
+    accessible-action-default => { root.toggle(); }
+
+    function toggle() {
+        root.checked = !root.checked;
+        root.toggled();
+    }
+
+    focus := FocusScope {
+        key-pressed(event) => {
+            if (event.text == Key.Return || event.text == Key.Space) {
+                root.toggle();
+                return accept;
+            }
+            return reject;
+        }
+    }
+
+    touch := TouchArea {
+        clicked => { root.toggle(); }
+    }
+
+    Rectangle {
+        border-radius: self.height / 2;
+        background: root.checked ? Theme.accent-color : Theme.control-hover-background;
+        animate background { duration: 120ms; }
+
+        Rectangle {
+            width: 1.1rem;
+            height: 1.1rem;
+            x: root.checked ? parent.width - self.width - 0.2rem : 0.2rem;
+            border-radius: self.height / 2;
+            background: root.checked ? Theme.on-accent-color : Theme.text-color;
+            animate x { duration: 120ms; easing: ease-out; }
+        }
+    }
+
+    FocusRing {
+        shown: focus.has-focus;
+        border-radius: self.height / 2;
+    }
+}
+
+// Goes up in whole steps from `minimum` to `maximum`.
+export component ThemedSlider {
+    in property <string> label;
+    in property <float> minimum: 0;
+    in property <float> maximum: 100;
+    in property <float> step: 1;
+    in-out property <float> value;
+    callback edited(float);
+
+    property <length> thumb-size: 1.1rem;
+    property <float> position: (root.value - root.minimum) / (root.maximum - root.minimum);
+
+    min-width: 6rem;
+    min-height: 1.5rem;
+    horizontal-stretch: 1;
+    vertical-stretch: 0;
+    forward-focus: focus;
+
+    accessible-role: slider;
+    accessible-label: root.label;
+    accessible-value: root.value;
+    accessible-value-minimum: root.minimum;
+    accessible-value-maximum: root.maximum;
+    accessible-value-step: root.step;
+    accessible-action-increment => { root.change-to(root.value + root.step); }
+    accessible-action-decrement => { root.change-to(root.value - root.step); }
+
+    function change-to(wanted: float) {
+        // Steps are counted from `minimum`, not from zero.
+        let steps = round((wanted - root.minimum) / root.step);
+        let value = clamp(root.minimum + steps * root.step, root.minimum, root.maximum);
+        if (value != root.value) {
+            root.value = value;
+            root.edited(value);
+        }
+    }
+
+    focus := FocusScope {
+        key-pressed(event) => {
+            if (event.text == Key.RightArrow || event.text == Key.UpArrow) {
+                root.change-to(root.value + root.step);
+                return accept;
+            }
+            if (event.text == Key.LeftArrow || event.text == Key.DownArrow) {
+                root.change-to(root.value - root.step);
+                return accept;
+            }
+            return reject;
+        }
+    }
+
+    touch := TouchArea {
+        function follow-pointer() {
+            // The middle of the thumb can't reach the very ends.
+            root.change-to(root.minimum + (root.maximum - root.minimum)
+                * (self.mouse-x - root.thumb-size / 2) / (self.width - root.thumb-size));
+        }
+
+        pointer-event(event) => {
+            if (event.button == PointerEventButton.left && event.kind == PointerEventKind.down) {
+                self.follow-pointer();
+            }
+        }
+        moved => {
+            if (self.pressed) {
+                self.follow-pointer();
+            }
+        }
+    }
+
+    Rectangle {
+        height: 4px;
+        border-radius: 2px;
+        background: Theme.control-hover-background;
+
+        Rectangle {
+            x: 0;
+            width: thumb.x + thumb.width / 2;
+            border-radius: 2px;
+            background: Theme.accent-color;
+        }
+    }
+
+    thumb := Rectangle {
+        x: root.position * (parent.width - self.width);
+        width: root.thumb-size;
+        height: root.thumb-size;
+        border-radius: self.height / 2;
+        background: touch.has-hover ? Theme.accent-hover-color : Theme.accent-color;
+    }
+
+    FocusRing {
+        shown: focus.has-focus;
+        x: thumb.x - 3px;
+        y: thumb.y - 3px;
+        width: thumb.width + 6px;
+        height: thumb.height + 6px;
+        border-radius: self.height / 2;
+    }
+}
+
+export component Dropdown {
+    in property <string> label;
+    in property <[string]> model;
+    in-out property <int> current-index;
+    callback selected(string);
+
+    property <length> item-height: 2rem;
+    property <length> popup-padding: 4px;
+
+    min-width: 8rem;
+    min-height: 2rem;
+    horizontal-stretch: 1;
+    vertical-stretch: 0;
+    forward-focus: focus;
+
+    accessible-role: combobox;
+    accessible-label: root.label;
+    accessible-value: root.model[root.current-index];
+    accessible-expandable: true;
+    accessible-action-expand => { popup.show(); }
+
+    function select(index: int) {
+        if (index >= 0 && index < root.model.length && index != root.current-index) {
+            root.current-index = index;
+            root.selected(root.model[index]);
+        }
+    }
+
+    // The arrow keys change the choice without opening the list.
+    focus := FocusScope {
+        key-pressed(event) => {
+            if (event.text == Key.DownArrow) {
+                root.select(root.current-index + 1);
+                return accept;
+            }
+            if (event.text == Key.UpArrow) {
+                root.select(root.current-index - 1);
+                return accept;
+            }
+            if (event.text == Key.Return || event.text == Key.Space) {
+                popup.show();
+                return accept;
+            }
+            return reject;
+        }
+    }
+
+    touch := TouchArea {
+        clicked => { popup.show(); }
+    }
+
+    Rectangle {
+        border-radius: 0.5rem;
+        background: touch.has-hover ? Theme.control-hover-background : Theme.control-background;
+
+        HorizontalLayout {
+            padding-left: 0.75rem;
+            padding-right: 0.75rem;
+            spacing: 0.5rem;
+
+            Text {
+                text: root.model[root.current-index];
+                color: Theme.text-color;
+                horizontal-stretch: 1;
+                vertical-alignment: center;
+                overflow: elide;
+            }
+
+            VerticalLayout {
+                alignment: center;
+
+                Image {
+                    source: @image-url("icons/chevron-down.svg");
+                    colorize: Theme.secondary-text-color;
+                    width: 0.75rem;
+                    height: 0.75rem;
+                }
+            }
+        }
+    }
+
+    FocusRing {
+        shown: focus.has-focus;
+        border-radius: 0.5rem;
+    }
+
+    popup := PopupWindow {
+        x: 0;
+        y: root.height + 4px;
+        width: root.width;
+        height: root.model.length * root.item-height + 2 * root.popup-padding;
+        close-policy: close-on-click-outside;
+
+        Rectangle {
+            border-radius: 0.5rem;
+            border-width: 1px;
+            border-color: Theme.border-color;
+            background: Theme.control-background;
+
+            VerticalLayout {
+                padding: root.popup-padding;
+
+                for option[index] in root.model: item := TouchArea {
+                    height: root.item-height;
+                    accessible-role: list-item;
+                    accessible-label: option;
+                    accessible-item-selected: index == root.current-index;
+
+                    clicked => {
+                        root.select(index);
+                        popup.close();
+                    }
+
+                    Rectangle {
+                        border-radius: 0.35rem;
+                        background: item.has-hover ? Theme.control-hover-background : transparent;
+
+                        Text {
+                            x: 0.75rem;
+                            text: option;
+                            color: index == root.current-index ? Theme.accent-color : Theme.text-color;
+                            vertical-alignment: center;
+                        }
+                    }
+                }
+            }
+        }
+    }
 }

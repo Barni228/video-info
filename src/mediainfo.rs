@@ -296,6 +296,26 @@ impl Track {
         Some(format!("{width} x {height}"))
     }
 
+    /// The name people use for the resolution: `"4K"`, `"1080p"`. Those go
+    /// by the long side, because movies are cropped to their own shape on
+    /// the short one. Anything nonstandard is given in full.
+    pub fn short_resolution(&self) -> Option<String> {
+        let long_side = self.number("Width")?.max(self.number("Height")?);
+        // Interlaced, as in "1080i".
+        let scan = match self.text("ScanType") {
+            Some("Interlaced" | "MBAFF") => 'i',
+            _ => 'p',
+        };
+        match long_side as u32 {
+            7680 | 8192 => Some("8K".to_string()),
+            3840 | 4096 => Some("4K".to_string()),
+            2560 => Some(format!("1440{scan}")),
+            1920 => Some(format!("1080{scan}")),
+            1280 => Some(format!("720{scan}")),
+            _ => self.resolution(),
+        }
+    }
+
     /// e.g. `"16:9"`.
     pub fn aspect_ratio(&self) -> Option<&str> {
         self.text("DisplayAspectRatio_String")
@@ -360,6 +380,14 @@ impl Track {
             ("", _) => None,
             (formats, _) => Some(formats.to_string()),
         }
+    }
+
+    /// The best kind of HDR the picture carries, without the fine print:
+    /// `"Dolby Vision"`.
+    pub fn short_hdr(&self) -> Option<String> {
+        let hdr = self.hdr()?;
+        let best = hdr.split(", ").next().unwrap_or(&hdr);
+        Some(best.split(" profile").next().unwrap_or(best).to_string())
     }
 
     /// The color standard the picture follows, e.g. `"BT.2020, PQ, limited
@@ -808,6 +836,34 @@ mod tests {
         );
         assert_eq!(hdr(json!({ "transfer_characteristics": "BT.709" })), None);
         assert_eq!(hdr(json!({})), None);
+    }
+
+    #[test]
+    fn shortens_hdr_to_its_best_kind() {
+        let video = track(json!({
+            "@type": "Video", "HDR_Format": "Dolby Vision / SMPTE ST 2086",
+            "HDR_Format_String": "Dolby Vision, Version 1.0, Profile 8.1, dvhe.08.06",
+            "HDR_Format_Compatibility": "HDR10 / HDR10",
+        }));
+        assert_eq!(video.hdr().unwrap(), "Dolby Vision profile 8.1, HDR10");
+        assert_eq!(video.short_hdr().unwrap(), "Dolby Vision");
+    }
+
+    #[test]
+    fn names_common_resolutions() {
+        let name = |width: &str, height: &str, scan: &str| {
+            track(json!({
+                "@type": "Video", "Width": width, "Height": height, "ScanType": scan,
+            }))
+            .short_resolution()
+            .unwrap()
+        };
+        assert_eq!(name("3840", "1600", "Progressive"), "4K");
+        assert_eq!(name("1920", "1080", "Progressive"), "1080p");
+        assert_eq!(name("1920", "1080", "Interlaced"), "1080i");
+        // A phone held upright.
+        assert_eq!(name("1080", "1920", "Progressive"), "1080p");
+        assert_eq!(name("720", "576", "Interlaced"), "720 x 576");
     }
 
     #[test]

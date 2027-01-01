@@ -20,6 +20,11 @@ copypasta = "0.10"
 # pattern that reading a file already uses. No async runtime involved.
 ureq = "3"
 
+[target.'cfg(target_os = "macos")'.dependencies]
+# For one AppKit setting Slint has no equivalent of (see src/main.rs).
+objc2 = "0.6"
+objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "NSResponder", "NSWindow"] }
+
 [build-dependencies]
 slint-build = "1.19"
 

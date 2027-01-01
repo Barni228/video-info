@@ -1,11 +1,81 @@
-import { Button, ScrollView, Switch, VerticalBox, HorizontalBox } from "std-widgets.slint";
+import { ScrollView } from "std-widgets.slint";
 import { Theme, ThemeBridge } from "theme.slint";
-import { SelectableText } from "widgets.slint";
+import { SelectableText, ThemedButton } from "widgets.slint";
+import { Card, InfoSection, InfoSectionView } from "info-view.slint";
 
-// One line of the report, as built by src/report.rs.
-export struct InfoRow {
-    label: string,
-    value: string,
+// What the window shows before any file has been opened.
+component StartScreen inherits VerticalLayout {
+    callback open-clicked();
+
+    alignment: center;
+    spacing: 0.5rem;
+    padding: 2rem;
+
+    HorizontalLayout {
+        alignment: center;
+
+        Image {
+            source: @image-url("icons/media.svg");
+            colorize: Theme.secondary-text-color;
+            width: 4.5rem;
+            height: 4.5rem;
+        }
+    }
+
+    Rectangle { height: 0.5rem; }
+
+    Text {
+        text: "Drop a video or audio file here";
+        color: Theme.text-color;
+        font-size: 1.25rem;
+        font-weight: 600;
+        horizontal-alignment: center;
+        wrap: word-wrap;
+    }
+
+    Text {
+        text: "MP4, MKV, MOV, WebM, AVI, GIF, MP3, FLAC, WAV, M4A and more";
+        color: Theme.secondary-text-color;
+        font-size: 0.85rem;
+        horizontal-alignment: center;
+        wrap: word-wrap;
+    }
+
+    Rectangle { height: 0.5rem; }
+
+    HorizontalLayout {
+        alignment: center;
+
+        ThemedButton {
+            text: "Open…";
+            primary: true;
+            clicked => { root.open-clicked(); }
+        }
+    }
+}
+
+// Covers the window while a file is held over it: all of it is a drop
+// target. Native drag & drop is handled in Rust, off winit's window events.
+component DropOverlay inherits Rectangle {
+    background: Theme.surface-background;
+
+    Rectangle {
+        x: 0.5rem;
+        y: 0.5rem;
+        width: parent.width - 1rem;
+        height: parent.height - 1rem;
+        border-radius: 0.8rem;
+        border-width: 3px;
+        border-color: Theme.accent-color;
+        background: Theme.accent-color.with-alpha(0.12);
+
+        Text {
+            text: "Drop to open";
+            color: Theme.text-color;
+            font-size: 1.25rem;
+            font-weight: 600;
+        }
+    }
 }
 
 export component AppWindow inherits Window {
@@ -22,20 +92,27 @@ export component AppWindow inherits Window {
     in-out property <bool> has-file: false;
     in-out property <bool> is-drag-hover: false;
     in-out property <string> file-name: "";
-    // The line under the Browse button: "Analyzing...", or the headline
-    // of whatever went wrong. status-detail is the supporting line shown
-    // beneath it, saying why.
+    // The most important facts about the file, in one line.
+    in-out property <string> summary: "";
+    // "Analyzing..." while that is going on, or the headline of whatever
+    // went wrong. status-detail is the supporting line shown beneath it,
+    // saying why.
     in-out property <string> status-text: "";
     in-out property <string> status-detail: "";
+    property <bool> is-busy: root.status-text != "" && !root.is-error && !root.is-warning;
     in-out property <bool> is-error: false;
     // Set instead of is-error when the file was readable but something is
     // wrong with it, so the rows below may be wrong too.
     in-out property <bool> is-warning: false;
-    in-out property <[InfoRow]> info-rows: [];
-    // The same data as info-rows, flattened to "label: value" lines, for
-    // the raw-text view -- one selectable block, easier to select-all and
-    // copy from than the per-row layout.
+    in-out property <[InfoSection]> info-sections: [];
+    // The same data as info-sections, as plain text: for the Copy button,
+    // and for the raw-text view -- one selectable block, easier to copy
+    // part of than the per-row layout.
     in-out property <string> raw-info-text: "";
+    // Goes up each time the left mouse button is pressed and released in
+    // one place, unlike when dragging to select text. Counted in Rust,
+    // since a TextInput doesn't tell anyone when it is clicked.
+    in property <int> plain-clicks: 0;
 
     // Persisted settings, applied here as the baseline that zoom scales.
     in-out property <float> base-font-size: 16.0;
@@ -48,23 +125,38 @@ export component AppWindow inherits Window {
     // --- Local view state ---
     in-out property <bool> show-raw-view: false;
 
-    // Zoom level, like a browser's page zoom: 1.0 = 100%. Driven by the
-    // View menu / Cmd +/-/0. Applied to layout metrics directly, and to
-    // font sizes through font-scale below.
-    in-out property <float> zoom: 1.0;
+    property <bool> just-copied: false;
 
-    // Multiplier for the font sizes hardcoded here against the default
-    // 16px baseline, so they follow the font-size setting as well as zoom.
-    property <float> font-scale: root.base-font-size / 16 * root.zoom;
+    // Zoom level, like a browser's page zoom: 1.0 = 100%. Driven by the
+    // View menu / Cmd +/-/0. It scales default-font-size, and everything
+    // below is sized in rem, i.e. relative to that.
+    in-out property <float> zoom: 1.0;
 
     callback browse-clicked();
     callback copy-all-clicked();
+    callback copy-value(string);
     callback settings-clicked();
     callback see-release-clicked();
 
     ThemeBridge { }
 
+    Timer {
+        interval: 1.2s;
+        running: root.just-copied;
+        triggered => { root.just-copied = false; }
+    }
+
     MenuBar {
+        Menu {
+            title: "File";
+
+            MenuItem {
+                title: "Open…";
+                shortcut: @keys(Control + O);
+                activated => { root.browse-clicked(); }
+            }
+        }
+
         Menu {
             title: "View";
 
@@ -72,6 +164,16 @@ export component AppWindow inherits Window {
                 title: "Settings…";
                 shortcut: @keys(Control + Comma);
                 activated => { root.settings-clicked(); }
+            }
+
+            MenuSeparator { }
+
+            // Also on a plain "R": see the FocusScope below.
+            MenuItem {
+                title: "Raw Text View";
+                shortcut: @keys(Control + R);
+                checkable: true;
+                checked <=> root.show-raw-view;
             }
 
             MenuSeparator { }
@@ -98,7 +200,11 @@ export component AppWindow inherits Window {
         }
     }
 
-    FocusScope {
+    // Switching views can remove the text that had the focus, which would
+    // leave the "R" key with nobody to go to.
+    changed show-raw-view => { keys.focus(); }
+
+    keys := FocusScope {
         init => { self.focus(); }
 
         key-pressed(event) => {
@@ -110,160 +216,147 @@ export component AppWindow inherits Window {
         }
 
         ScrollView {
-            VerticalBox {
-                padding: 18px * root.zoom;
-                spacing: 12px * root.zoom;
-                alignment: start;
-
-                Text {
-                    text: "Video Info";
-                    font-size: 22px * root.font-scale;
-                    font-weight: 700;
-                    color: Theme.text-color;
-                }
+            VerticalLayout {
+                padding: 1.1rem;
+                spacing: 1rem;
 
                 // Only ever a notification: the app doesn't update itself.
-                if root.update-version != "": Rectangle {
-                    background: Theme.panel-background;
-                    border-radius: 8px;
+                if root.update-version != "": Card {
                     border-width: 1px;
                     border-color: Theme.accent-color;
 
-                    HorizontalBox {
-                        padding: 8px * root.zoom;
-                        spacing: 8px * root.zoom;
+                    HorizontalLayout {
+                        padding: 0.5rem;
+                        padding-left: 0.85rem;
+                        spacing: 0.5rem;
 
                         Text {
                             text: "Version " + root.update-version + " is available";
                             color: Theme.text-color;
-                            font-size: 13px * root.font-scale;
+                            font-size: 0.85rem;
                             vertical-alignment: center;
                             horizontal-stretch: 1;
                             wrap: word-wrap;
                         }
 
-                        Button {
+                        ThemedButton {
                             text: "See release";
                             clicked => { root.see-release-clicked(); }
                         }
                     }
                 }
 
-                // Drop target. Native drag & drop is handled in Rust, off
-                // winit's window events; this only reflects its state.
-                Rectangle {
-                    height: (root.has-file ? 84px : 170px) * root.zoom;
-                    border-radius: 12px;
-                    border-width: 2px;
-                    border-color: root.is-drag-hover ? Theme.accent-color : Theme.border-color;
-                    background: root.is-drag-hover ? Theme.hover-background : Theme.panel-background;
+                if !root.has-file: StartScreen {
+                    vertical-stretch: 1;
+                    open-clicked => { root.browse-clicked(); }
+                }
 
-                    VerticalBox {
+                if root.has-file: HorizontalLayout {
+                    spacing: 0.5rem;
+
+                    VerticalLayout {
                         alignment: center;
-                        spacing: 4px * root.zoom;
+                        horizontal-stretch: 1;
+                        spacing: 0.15rem;
 
+                        // Not selectable: it has invisible characters in it
+                        // (see breakable in src/ui.rs).
                         Text {
-                            text: root.has-file ? root.file-name : "Drag & drop a file here";
+                            text: root.file-name;
                             color: Theme.text-color;
-                            horizontal-alignment: center;
+                            font-size: 1.15rem;
+                            font-weight: 700;
                             wrap: word-wrap;
                         }
 
-                        Text {
-                            visible: !root.has-file;
-                            text: "or use the button below";
+                        if root.summary != "" || root.is-busy: SelectableText {
+                            text: root.is-busy ? root.status-text : root.summary;
                             color: Theme.secondary-text-color;
-                            font-size: 13px * root.font-scale;
-                            horizontal-alignment: center;
+                            font-size: 0.9rem;
+                        }
+                    }
+
+                    VerticalLayout {
+                        alignment: start;
+
+                        HorizontalLayout {
+                            spacing: 0.5rem;
+
+                            ThemedButton {
+                                text: "Open…";
+                                clicked => { root.browse-clicked(); }
+                            }
+
+                            if root.info-sections.length > 0: ThemedButton {
+                                // Wide enough for either, so that nothing
+                                // moves when it changes.
+                                min-width: 5.5rem;
+                                text: root.just-copied ? "Copied" : "Copy";
+                                clicked => {
+                                    root.copy-all-clicked();
+                                    root.just-copied = true;
+                                }
+                            }
                         }
                     }
                 }
 
-                Button {
-                    text: "Browse for file...";
-                    clicked => { root.browse-clicked(); }
-                }
+                // What went wrong. Selectable so an error can be copied
+                // out.
+                if root.is-error || root.is-warning: Card {
+                    VerticalLayout {
+                        padding: 0.85rem;
+                        spacing: 0.2rem;
 
-                // "Analyzing..." while a probe runs, or the reason it
-                // failed. Selectable so an error can be copied out.
-                if root.status-text != "": VerticalBox {
-                    padding: 0px;
-                    spacing: 2px * root.zoom;
+                        SelectableText {
+                            text: root.status-text;
+                            color: root.is-error ? Theme.error-color : Theme.warning-color;
+                            font-weight: 700;
+                        }
 
-                    SelectableText {
-                        text: root.status-text;
-                        color: root.is-error
-                            ? Theme.error-color
-                            : root.is-warning ? Theme.warning-color : Theme.secondary-text-color;
-                        font-size: 14px * root.font-scale;
-                        font-weight: root.status-detail != "" ? 700 : 400;
-                    }
-
-                    SelectableText {
-                        visible: root.status-detail != "";
-                        text: root.status-detail;
-                        color: Theme.secondary-text-color;
-                        font-size: 13px * root.font-scale;
+                        if root.status-detail != "": SelectableText {
+                            text: root.status-detail;
+                            color: Theme.secondary-text-color;
+                            font-size: 0.85rem;
+                        }
                     }
                 }
 
-                HorizontalBox {
-                    visible: root.info-rows.length > 0;
-                    padding: 0px;
-                    alignment: end;
-
-                    Switch {
-                        text: "Raw Text View";
-                        checked <=> root.show-raw-view;
-                    }
-
-                    Button {
-                        text: "Copy All";
-                        clicked => { root.copy-all-clicked(); }
-                    }
-                }
-
-                if root.show-raw-view && root.info-rows.length > 0: Rectangle {
-                    background: Theme.raw-view-background;
-                    border-radius: 8px;
-
-                    VerticalBox {
-                        padding: 12px * root.zoom;
+                if root.show-raw-view && root.info-sections.length > 0: Card {
+                    VerticalLayout {
+                        padding: 0.85rem;
 
                         SelectableText {
                             text: root.raw-info-text;
-                            font-family: "Courier New";
+                            // Each system's own code font. Courier New is on
+                            // all of them, but so thin that it looks blurry.
+                            font-family: Platform.os == OperatingSystemType.windows
+                                ? "Consolas"
+                                : Platform.os == OperatingSystemType.macos ? "Menlo" : "monospace";
+                            font-size: 0.85rem;
                         }
                     }
                 }
 
-                if !root.show-raw-view: VerticalBox {
-                    padding: 0px;
-                    spacing: 6px * root.zoom;
+                if !root.show-raw-view: VerticalLayout {
+                    spacing: 1rem;
+                    vertical-stretch: 0;
 
-                    for row in root.info-rows: Rectangle {
-                        background: Theme.panel-background;
-                        border-radius: 6px;
-
-                        HorizontalBox {
-                            padding: 6px * root.zoom;
-                            spacing: 8px * root.zoom;
-
-                            SelectableText {
-                                text: row.label;
-                                font-weight: 600;
-                                color: Theme.accent-color;
-                                width: 150px * root.zoom;
-                            }
-
-                            SelectableText {
-                                text: row.value;
-                                horizontal-stretch: 1;
-                            }
-                        }
+                    for section in root.info-sections: InfoSectionView {
+                        section: section;
+                        plain-clicks: root.plain-clicks;
+                        copy(value) => { root.copy-value(value); }
                     }
+                }
+
+                // Takes up whatever height is left, so that the rest isn't
+                // stretched to fill it.
+                if root.has-file: Rectangle {
+                    vertical-stretch: 1;
                 }
             }
         }
     }
+
+    if root.is-drag-hover: DropOverlay { }
 }

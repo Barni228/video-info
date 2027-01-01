@@ -7,11 +7,12 @@ use std::sync::Arc;
 use copypasta::ClipboardProvider;
 use slint::winit_030::{EventResult, WinitWindowAccessor, winit};
 use slint::{ComponentHandle, ModelRc, SharedString, VecModel, Weak};
-use winit::event::WindowEvent;
+use winit::dpi::PhysicalPosition;
+use winit::event::{ElementState, MouseButton, WindowEvent};
 
 use crate::file_kind::{AUDIO_EXTENSIONS, VIDEO_EXTENSIONS};
 use crate::settings::{self, Settings, SettingsStore, ThemeSetting, UpdateInterval};
-use crate::{AppWindow, InfoRow, SettingsWindow, Theme, ThemeMode, mediainfo, report, update};
+use crate::{AppWindow, InfoSection, SettingsWindow, Theme, ThemeMode, mediainfo, report, update};
 
 impl From<ThemeSetting> for ThemeMode {
     fn from(setting: ThemeSetting) -> Self {
@@ -29,7 +30,7 @@ pub fn wire(app: &AppWindow, settings_window: &SettingsWindow, store: &Arc<Setti
     apply_stored_settings(app, settings_window, store.get());
     wire_shutdown(app, settings_window);
     wire_window_events(app, settings_window, store);
-    wire_main_window(app, settings_window);
+    wire_main_window(app, settings_window, store);
     wire_settings_window(settings_window, app, store);
     start_update_check(app, settings_window, store);
     size_settings_window(settings_window);
@@ -60,7 +61,11 @@ fn size_settings_window(settings_window: &SettingsWindow) {
 
 /// Shows whatever the last check found, then runs a fresh one if the
 /// user's interval says one is owed.
-fn start_update_check(app: &AppWindow, settings_window: &SettingsWindow, store: &Arc<SettingsStore>) {
+fn start_update_check(
+    app: &AppWindow,
+    settings_window: &SettingsWindow,
+    store: &Arc<SettingsStore>,
+) {
     let stored = store.get();
     if stored.update_interval == UpdateInterval::Never {
         return;
@@ -71,7 +76,10 @@ fn start_update_check(app: &AppWindow, settings_window: &SettingsWindow, store: 
     // checks.
     announce_update(app, settings_window, stored.latest_seen_version.as_deref());
 
-    if !stored.update_interval.is_due(stored.last_update_check_time()) {
+    if !stored
+        .update_interval
+        .is_due(stored.last_update_check_time())
+    {
         return;
     }
     check_for_update(app, settings_window, store);
@@ -124,11 +132,12 @@ fn announce_update(app: &AppWindow, settings_window: &SettingsWindow, latest: Op
 pub fn analyze_file(app_weak: &Weak<AppWindow>, path: PathBuf) {
     if let Some(app) = app_weak.upgrade() {
         app.set_has_file(true);
-        app.set_file_name(display_name(&path).into());
+        app.set_file_name(breakable(&display_name(&path)).into());
         app.set_status_text("Analyzing...".into());
         set_status_kind(&app, StatusKind::Progress);
         app.set_status_detail(SharedString::new());
-        app.set_info_rows(ModelRc::new(VecModel::from(Vec::<InfoRow>::new())));
+        app.set_summary(SharedString::new());
+        app.set_info_sections(ModelRc::default());
         app.set_raw_info_text(SharedString::new());
     }
 
@@ -136,14 +145,20 @@ pub fn analyze_file(app_weak: &Weak<AppWindow>, path: PathBuf) {
     // so do it off the event loop and marshal the result back.
     let app_weak = app_weak.clone();
     std::thread::spawn(move || {
-        let result = mediainfo::run(&path)
-            .map(|analysis| (report::rows(&path, &analysis.report), analysis.warning));
+        let result = mediainfo::run(&path).map(|analysis| {
+            let size = std::fs::metadata(&path).ok().map(|metadata| metadata.len());
+            (
+                report::summary(&analysis.report, size),
+                report::sections(&analysis.report, size),
+                analysis.warning,
+            )
+        });
         let _ = slint::invoke_from_event_loop(move || {
             let Some(app) = app_weak.upgrade() else {
                 return;
             };
             match result {
-                Ok((rows, warning)) => {
+                Ok((summary, sections, warning)) => {
                     match warning {
                         // The file was readable, but something is wrong
                         // with it -- so show the rows, and say they may
@@ -160,8 +175,9 @@ pub fn analyze_file(app_weak: &Weak<AppWindow>, path: PathBuf) {
                             set_status_kind(&app, StatusKind::Progress);
                         }
                     }
-                    app.set_raw_info_text(report::as_text(&rows).into());
-                    app.set_info_rows(ModelRc::new(VecModel::from(rows)));
+                    app.set_summary(summary.into());
+                    app.set_raw_info_text(report::as_text(&sections).into());
+                    app.set_info_sections(sections_model(sections));
                 }
                 Err(err) => {
                     app.set_status_text(err.headline().into());
@@ -173,8 +189,18 @@ pub fn analyze_file(app_weak: &Weak<AppWindow>, path: PathBuf) {
     });
 }
 
-/// How the status line under the Browse button should read: as an
-/// error, as a caveat on results that are shown anyway, or as neither.
+fn sections_model(sections: Vec<report::Section>) -> ModelRc<InfoSection> {
+    let sections: Vec<InfoSection> = sections
+        .into_iter()
+        .map(|section| InfoSection {
+            title: section.title.into(),
+            rows: ModelRc::new(VecModel::from(section.rows)),
+        })
+        .collect();
+    ModelRc::new(VecModel::from(sections))
+}
+
+/// How the status message should read: as an error, as a caveat on results that are shown anyway, or as neither.
 enum StatusKind {
     Progress,
     Warning,
@@ -243,11 +269,28 @@ fn interval_options() -> ModelRc<SharedString> {
 /// windows: each top-level component gets its own independent copy of the
 /// globals it uses, so both need keeping in sync.
 fn apply_theme(app: &AppWindow, settings_window: &SettingsWindow, theme: ThemeSetting) {
+    // First, because it also decides what system_is_dark finds.
+    apply_title_bar_theme(app.window(), theme);
+    apply_title_bar_theme(settings_window.window(), theme);
+
     let is_dark = system_is_dark(app);
     for global in [app.global::<Theme>(), settings_window.global::<Theme>()] {
         global.set_mode(theme.into());
         global.set_system_is_dark(is_dark);
     }
+}
+
+/// Has the OS draw the window's title bar to match `theme`, rather than
+/// dark on a light window or the other way around. Does nothing to a
+/// window that has never been shown, as the OS doesn't know of it yet.
+fn apply_title_bar_theme(window: &slint::Window, theme: ThemeSetting) {
+    window.with_winit_window(|window| {
+        window.set_theme(match theme {
+            ThemeSetting::System => None,
+            ThemeSetting::Light => Some(winit::window::Theme::Light),
+            ThemeSetting::Dark => Some(winit::window::Theme::Dark),
+        });
+    });
 }
 
 /// The OS's current color scheme, used to resolve `ThemeSetting::System`.
@@ -270,8 +313,8 @@ fn wire_shutdown(app: &AppWindow, settings_window: &SettingsWindow) {
     });
 }
 
-/// Raw winit events, for the two things Slint doesn't surface itself:
-/// native OS file drag & drop, and OS color-scheme changes.
+/// Raw winit events, for the things Slint doesn't surface itself: native
+/// OS file drag & drop, OS color-scheme changes, and clicks on text.
 fn wire_window_events(
     app: &AppWindow,
     settings_window: &SettingsWindow,
@@ -281,7 +324,15 @@ fn wire_window_events(
     let settings_window_weak = settings_window.as_weak();
     let store = store.clone();
 
-    app.window().on_winit_window_event(move |_window, event| {
+    let mut clicks = PlainClicks::default();
+
+    app.window().on_winit_window_event(move |window, event| {
+        if clicks.is_plain_click(event, window.scale_factor().into())
+            && let Some(app) = app_weak.upgrade()
+        {
+            app.set_plain_clicks(app.get_plain_clicks().wrapping_add(1));
+        }
+
         match event {
             WindowEvent::HoveredFile(_) => set_drag_hover(&app_weak, true),
             WindowEvent::HoveredFileCancelled => set_drag_hover(&app_weak, false),
@@ -303,13 +354,48 @@ fn wire_window_events(
     });
 }
 
+/// Tells clicks from drags: a plain click is a press and a release of the
+/// left button in the same place, give or take a shaky hand.
+#[derive(Default)]
+struct PlainClicks {
+    pointer: PhysicalPosition<f64>,
+    pressed_at: Option<PhysicalPosition<f64>>,
+}
+
+impl PlainClicks {
+    /// Whether `event` completes a plain click.
+    fn is_plain_click(&mut self, event: &WindowEvent, scale_factor: f64) -> bool {
+        const MAX_MOVEMENT: f64 = 3.0;
+
+        match event {
+            WindowEvent::CursorMoved { position, .. } => self.pointer = *position,
+            WindowEvent::MouseInput {
+                button: MouseButton::Left,
+                state,
+                ..
+            } => match state {
+                ElementState::Pressed => self.pressed_at = Some(self.pointer),
+                ElementState::Released => {
+                    let Some(pressed_at) = self.pressed_at.take() else {
+                        return false;
+                    };
+                    let (x, y) = (self.pointer.x - pressed_at.x, self.pointer.y - pressed_at.y);
+                    return x.hypot(y) <= MAX_MOVEMENT * scale_factor;
+                }
+            },
+            _ => {}
+        }
+        false
+    }
+}
+
 fn set_drag_hover(app_weak: &Weak<AppWindow>, hovering: bool) {
     if let Some(app) = app_weak.upgrade() {
         app.set_is_drag_hover(hovering);
     }
 }
 
-fn wire_main_window(app: &AppWindow, settings_window: &SettingsWindow) {
+fn wire_main_window(app: &AppWindow, settings_window: &SettingsWindow, store: &Arc<SettingsStore>) {
     let app_weak = app.as_weak();
     app.on_browse_clicked(move || {
         let file = rfd::FileDialog::new()
@@ -326,16 +412,16 @@ fn wire_main_window(app: &AppWindow, settings_window: &SettingsWindow) {
 
     let app_weak = app.as_weak();
     app.on_copy_all_clicked(move || {
-        if let Some(app) = app_weak.upgrade()
-            && let Ok(mut clipboard) = copypasta::ClipboardContext::new()
-        {
-            let _ = clipboard.set_contents(app.get_raw_info_text().to_string());
+        if let Some(app) = app_weak.upgrade() {
+            copy_to_clipboard(app.get_raw_info_text().into());
         }
     });
+    app.on_copy_value(|value| copy_to_clipboard(value.into()));
 
     app.on_see_release_clicked(|| update::open_in_browser(update::RELEASES_URL));
 
     let settings_window_weak = settings_window.as_weak();
+    let store = store.clone();
     app.on_settings_clicked(move || {
         let Some(settings_window) = settings_window_weak.upgrade() else {
             return;
@@ -345,14 +431,23 @@ fn wire_main_window(app: &AppWindow, settings_window: &SettingsWindow) {
         // Work around the window sometimes staying blank until its first
         // resize when it's shown long after being created: ask for a
         // redraw on the next event loop tick, once the OS has finished
-        // mapping the window.
+        // mapping the window. Only then does it have a title bar to
+        // theme, too.
         let settings_window_weak = settings_window.as_weak();
+        let theme = store.get().theme;
         let _ = slint::invoke_from_event_loop(move || {
             if let Some(settings_window) = settings_window_weak.upgrade() {
+                apply_title_bar_theme(settings_window.window(), theme);
                 settings_window.window().request_redraw();
             }
         });
     });
+}
+
+fn copy_to_clipboard(text: String) {
+    if let Ok(mut clipboard) = copypasta::ClipboardContext::new() {
+        let _ = clipboard.set_contents(text);
+    }
 }
 
 /// Each setting is applied to the live UI and saved as it changes -- there
@@ -420,6 +515,22 @@ fn wire_settings_window(
     });
 }
 
+/// Lets a long file name wrap where a person would break it. Names like
+/// `Some.Movie.2024.1080p.mkv` have no spaces, so they'd be cut off in the
+/// middle of a word; an invisible space after the punctuation fixes that.
+fn breakable(name: &str) -> String {
+    const ZERO_WIDTH_SPACE: char = '\u{200b}';
+
+    let mut breakable = String::with_capacity(name.len());
+    for c in name.chars() {
+        breakable.push(c);
+        if matches!(c, '.' | '_' | '-') {
+            breakable.push(ZERO_WIDTH_SPACE);
+        }
+    }
+    breakable
+}
+
 /// The file's name for display, falling back to the whole path for the
 /// odd path that has no final component.
 fn display_name(path: &Path) -> String {
@@ -427,4 +538,56 @@ fn display_name(path: &Path) -> String {
         .unwrap_or(path.as_os_str())
         .to_string_lossy()
         .into_owned()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use winit::event::DeviceId;
+
+    fn moved_to(x: f64, y: f64) -> WindowEvent {
+        WindowEvent::CursorMoved {
+            device_id: DeviceId::dummy(),
+            position: PhysicalPosition::new(x, y),
+        }
+    }
+
+    fn mouse(button: MouseButton, state: ElementState) -> WindowEvent {
+        WindowEvent::MouseInput {
+            device_id: DeviceId::dummy(),
+            state,
+            button,
+        }
+    }
+
+    /// Whether pressing `button` at the origin and releasing it at `(x, 0)`
+    /// counts as a click.
+    fn is_click(button: MouseButton, x: f64, scale_factor: f64) -> bool {
+        let mut clicks = PlainClicks::default();
+        let mut completes = |event| clicks.is_plain_click(&event, scale_factor);
+        assert!(!completes(moved_to(0.0, 0.0)));
+        assert!(!completes(mouse(button, ElementState::Pressed)));
+        assert!(!completes(moved_to(x, 0.0)));
+        completes(mouse(button, ElementState::Released))
+    }
+
+    #[test]
+    fn tells_clicks_from_drags() {
+        assert!(is_click(MouseButton::Left, 0.0, 1.0));
+        assert!(is_click(MouseButton::Left, 2.0, 1.0));
+        assert!(!is_click(MouseButton::Left, 40.0, 1.0));
+        // The same movement is half as far on a Retina screen.
+        assert!(!is_click(MouseButton::Left, 5.0, 1.0));
+        assert!(is_click(MouseButton::Left, 5.0, 2.0));
+        assert!(!is_click(MouseButton::Right, 0.0, 1.0));
+    }
+
+    #[test]
+    fn long_names_can_wrap_after_punctuation() {
+        assert_eq!(
+            breakable("My_Movie.2024-x.mkv"),
+            "My_\u{200b}Movie.\u{200b}2024-\u{200b}x.\u{200b}mkv"
+        );
+        assert_eq!(breakable("holiday"), "holiday");
+    }
 }

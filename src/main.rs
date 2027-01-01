@@ -50,6 +50,15 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     #[cfg(target_os = "macos")]
     let opened_files = macos_open::take_receiver();
 
+    // macOS adds "Show Tab Bar" and "Show All Tabs" to the top of the View
+    // menu. They are useless here, and they confuse Slint: it finds menu
+    // items by position, so the check mark on "Raw Text View" would be
+    // updated three items too early.
+    #[cfg(target_os = "macos")]
+    if let Some(main_thread) = objc2::MainThreadMarker::new() {
+        objc2_app_kit::NSWindow::setAllowsAutomaticWindowTabbing(false, main_thread);
+    }
+
     let app = AppWindow::new()?;
     let settings_window = SettingsWindow::new()?;
     let store = Arc::new(SettingsStore::load());

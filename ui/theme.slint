@@ -21,20 +21,32 @@ export global Theme {
 
     out property <color> surface-background: is-dark ? #11111b : #eff1f5;
     out property <color> panel-background: is-dark ? #181825 : #e6e9ef;
-    out property <color> hover-background: is-dark ? #1e2030 : #ccd0da;
+    // Under the pointer. On a panel, that is a row that can be clicked.
+    out property <color> hover-background: is-dark ? #25253a : #dce0e8;
+    out property <color> separator-color: is-dark ? #262637 : #d5d9e2;
     out property <color> raw-view-background: is-dark ? #313244 : #ccd0da;
     out property <color> border-color: is-dark ? #45475a : #bcc0cc;
     out property <color> text-color: is-dark ? #cdd6f4 : #4c4f69;
     out property <color> secondary-text-color: is-dark ? #a6adc8 : #6c6f85;
+
+    // Buttons, dropdowns and the like, at rest and under the pointer.
+    out property <color> control-background: is-dark ? #313244 : #dce0e8;
+    out property <color> control-hover-background: is-dark ? #45475a : #ccd0da;
+
+    // Only for things that can be clicked, and for what was just done.
     out property <color> accent-color: is-dark ? #89b4fa : #1e66f5;
+    out property <color> accent-hover-color: is-dark ? #a6c8ff : #4480f7;
+    // Text on top of the accent color.
+    out property <color> on-accent-color: is-dark ? #11111b : #ffffff;
     out property <color> error-color: is-dark ? #f38ba8 : #d20f39;
     out property <color> warning-color: is-dark ? #f9e2af : #df8e1d;
 }
 
-// The std-widgets (Button, ComboBox, Slider, Switch, ScrollView...) don't
-// read `Theme` -- they draw from the current style's own Palette, which
-// follows the OS color scheme unless something overrides it. Without this
-// they stay dark on a dark system even when the user picks Light.
+// The std-widgets don't read `Theme` -- they draw from the current style's
+// own Palette, which follows the OS color scheme unless something overrides
+// it. Without this they stay dark on a dark system even when the user picks
+// Light. Most controls come from widgets.slint instead, where they do use
+// `Theme`; what's left for this is the ScrollView's scroll bars.
 //
 // Each Window places one of these directly in its body (not inside a
 // layout -- it is zero-sized) to keep that Palette in step with `Theme`.

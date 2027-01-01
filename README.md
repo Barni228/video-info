@@ -12,7 +12,9 @@ to read the file.
 
 ## Features
 
-- Drag and drop a file onto the window, or use the native file picker
+- Drop a file anywhere on the window, or open one with `Cmd`/`Ctrl` + `O`
+- The essentials in one line — resolution, codec, HDR, sound, length and
+  size — with the details grouped below
 - Registers as an "Open With" handler for common video files (mp4, mkv,
   mov, avi, webm, m4v, mpg, mpeg, flv, wmv, gif) and audio files (mp3,
   wav, flac, aac, m4a, ogg, opus, wma, aiff)
@@ -27,7 +29,8 @@ to read the file.
   damaged video, a folder, or an empty file each say so plainly
 - Notices a file that was cut short, and roughly how much of it is there,
   even when it still plays
-- Raw text view, and a Copy All button for pasting the report elsewhere
+- Click any value to copy it, or copy the whole report at once. There is
+  a raw text view too (`R`)
 - Light, Dark, and System themes (System = automatically decide)
 - Zoom controls (`Cmd`/`Ctrl` `+`/`-`/`0`) to scale the UI
 - Tells you when a new release is out (it never installs anything

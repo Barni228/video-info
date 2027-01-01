@@ -1,0 +1,134 @@
+import { Theme } from "theme.slint";
+import { SelectableText } from "widgets.slint";
+
+// One fact about the file, as built by src/report.rs. The label is empty
+// for a section with a single thing to say, like "None".
+export struct InfoRow {
+    label: string,
+    value: string,
+}
+
+export struct InfoSection {
+    title: string,
+    rows: [InfoRow],
+}
+
+// A panel, in the same shape everywhere.
+export component Card inherits Rectangle {
+    background: Theme.panel-background;
+    border-radius: 0.6rem;
+}
+
+// A label and its value. Clicking anywhere on it copies the value, while
+// dragging over the value selects text as usual.
+component InfoRowView {
+    in property <InfoRow> info;
+    // See plain-clicks in main-window.slint.
+    in property <int> plain-clicks;
+    callback copy(string);
+
+    property <bool> copied: false;
+    // There is no point in copying a "None".
+    property <bool> can-copy: root.info.label != "";
+
+    vertical-stretch: 0;
+
+    accessible-role: button;
+    accessible-label: root.info.label;
+    accessible-value: root.info.value;
+    accessible-description: "Copy";
+    accessible-action-default => { root.copy-value(); }
+
+    function copy-value() {
+        root.copy(root.info.value);
+        root.copied = true;
+    }
+
+    // The value is a TextInput, which keeps clicks on it to itself, so a
+    // TouchArea alone would only hear about the ones beside the text.
+    changed plain-clicks => {
+        if (root.can-copy && pointer.has-hover) {
+            root.copy-value();
+        }
+    }
+
+    Timer {
+        interval: 1.2s;
+        running: root.copied;
+        triggered => { root.copied = false; }
+    }
+
+    pointer := TouchArea {
+        Rectangle {
+            background: root.can-copy && pointer.has-hover ? Theme.hover-background : transparent;
+        }
+
+        HorizontalLayout {
+            padding-left: 0.85rem;
+            padding-right: 0.85rem;
+            padding-top: 0.4rem;
+            padding-bottom: 0.4rem;
+            spacing: 0.5rem;
+
+            if root.info.label != "": Text {
+                text: root.info.label;
+                color: Theme.secondary-text-color;
+                width: 10rem;
+                wrap: word-wrap;
+            }
+
+            SelectableText {
+                text: root.info.value;
+                horizontal-stretch: 1;
+            }
+
+            // Takes up its space all the time, so that nothing moves when
+            // it appears.
+            if root.can-copy: Text {
+                text: root.copied ? "Copied" : "Copy";
+                color: root.copied ? Theme.accent-color : Theme.secondary-text-color;
+                opacity: root.copied || pointer.has-hover ? 1.0 : 0.0;
+                font-size: 0.8rem;
+                width: 3rem;
+                horizontal-alignment: right;
+                vertical-alignment: center;
+            }
+        }
+    }
+}
+
+export component InfoSectionView inherits VerticalLayout {
+    in property <InfoSection> section;
+    in property <int> plain-clicks;
+    callback copy(string);
+
+    spacing: 0.4rem;
+    vertical-stretch: 0;
+
+    Text {
+        text: root.section.title;
+        color: Theme.text-color;
+        font-size: 0.9rem;
+        font-weight: 700;
+    }
+
+    Card {
+        // Keeps a highlighted row inside the rounded corners.
+        clip: true;
+
+        VerticalLayout {
+            for row[index] in root.section.rows: VerticalLayout {
+                if index > 0: Rectangle {
+                    height: 1px;
+                    background: Theme.separator-color;
+                }
+
+                InfoRowView {
+                    info: row;
+                    plain-clicks: root.plain-clicks;
+                    copy(value) => { root.copy(value); }
+                }
+            }
+        }
+    }
+}

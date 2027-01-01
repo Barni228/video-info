@@ -1,46 +1,13 @@
-import {
-    Button,
-    ComboBox,
-    ScrollView,
-    Slider,
-    Switch,
-    VerticalBox,
-    HorizontalBox,
-} from "std-widgets.slint";
+import { ScrollView, VerticalBox, HorizontalBox } from "std-widgets.slint";
 import { Theme, ThemeBridge } from "theme.slint";
-import { SelectableText } from "widgets.slint";
-
-// Icon-only "restore to default" button.
-component ResetButton {
-    in property <length> icon-size: 18px;
-    callback clicked();
-
-    width: root.icon-size + 8px;
-    height: root.icon-size + 8px;
-
-    accessible-role: button;
-    accessible-label: "Reset to default";
-    accessible-action-default => { root.clicked(); }
-
-    TouchArea {
-        clicked => { root.clicked(); }
-
-        Rectangle {
-            background: parent.has-hover ? Theme.hover-background : transparent;
-            border-radius: 4px;
-        }
-
-        // Load reset button icon
-        Image {
-            x: (parent.width - self.width) / 2;
-            y: (parent.height - self.height) / 2;
-            width: root.icon-size;
-            height: root.icon-size;
-            source: @image-url("icons/reset.svg");
-            colorize: parent.has-hover ? Theme.accent-color : Theme.secondary-text-color;
-        }
-    }
-}
+import {
+    Dropdown,
+    ResetButton,
+    SelectableText,
+    ThemedButton,
+    ThemedSlider,
+    ThemedSwitch,
+} from "widgets.slint";
 
 // One setting's header line: its name, then a reset button that appears
 // only once the setting differs from its default. Anything passed as a
@@ -49,7 +16,8 @@ component ResetButton {
 component SettingRow inherits HorizontalBox {
     in property <string> label;
     in property <bool> modified;
-    in property <length> reset-icon-size;
+    // What resetting goes back to, in words.
+    in property <string> default-value;
     callback reset();
 
     padding: 0px;
@@ -61,7 +29,7 @@ component SettingRow inherits HorizontalBox {
     }
 
     ResetButton {
-        icon-size: root.reset-icon-size;
+        default-value: root.default-value;
         visible: root.modified;
         clicked => { root.reset(); }
     }
@@ -89,10 +57,7 @@ export component SettingsWindow inherits Window {
     // --- Current values. Rust seeds these from the saved settings, and
     // the callbacks below report every change back to it. ---
     in-out property <float> font-size: 16.0;
-    // Index into theme-options. Bound through current-index rather than
-    // current-value because writing current-value doesn't update the
-    // ComboBox's visual selection in this Slint version:
-    // https://github.com/slint-ui/slint/issues/11970
+    // Index into theme-options.
     in-out property <int> theme-index: 0;
     in-out property <bool> keep-on-top: false;
 
@@ -146,7 +111,7 @@ export component SettingsWindow inherits Window {
 
                 SettingRow {
                     label: "Default font size";
-                    reset-icon-size: root.font-size * 1.2px;
+                    default-value: root.font-size-default + " px";
                     modified: root.font-size != root.font-size-default;
                     reset => {
                         root.font-size = root.font-size-default;
@@ -158,17 +123,12 @@ export component SettingsWindow inherits Window {
                     padding: 0px;
                     spacing: 8px;
 
-                    Slider {
+                    ThemedSlider {
+                        label: "Default font size";
                         minimum: 12;
                         maximum: 24;
-                        step: 1;
                         value <=> root.font-size;
-                        // Snap the slider's fractional positions to whole
-                        // point sizes.
-                        changed(value) => {
-                            root.font-size = round(value);
-                            root.font-size-changed(root.font-size);
-                        }
+                        edited(value) => { root.font-size-changed(value); }
                     }
 
                     SelectableText {
@@ -185,7 +145,7 @@ export component SettingsWindow inherits Window {
 
                 SettingRow {
                     label: "Theme";
-                    reset-icon-size: root.font-size * 1.2px;
+                    default-value: root.theme-options[root.theme-default-index];
                     modified: root.theme-index != root.theme-default-index;
                     reset => {
                         root.theme-index = root.theme-default-index;
@@ -193,7 +153,8 @@ export component SettingsWindow inherits Window {
                     }
                 }
 
-                ComboBox {
+                Dropdown {
+                    label: "Theme";
                     model: root.theme-options;
                     current-index <=> root.theme-index;
                     selected(label) => { root.theme-changed(label); }
@@ -206,7 +167,7 @@ export component SettingsWindow inherits Window {
 
                 SettingRow {
                     label: "Check for updates";
-                    reset-icon-size: root.font-size * 1.2px;
+                    default-value: root.update-options[root.update-default-index];
                     modified: root.update-index != root.update-default-index;
                     reset => {
                         root.update-index = root.update-default-index;
@@ -214,7 +175,8 @@ export component SettingsWindow inherits Window {
                     }
                 }
 
-                ComboBox {
+                Dropdown {
+                    label: "Check for updates";
                     model: root.update-options;
                     current-index <=> root.update-index;
                     selected(label) => { root.update-interval-changed(label); }
@@ -227,7 +189,7 @@ export component SettingsWindow inherits Window {
                     font-size: 13px * root.font-scale;
                 }
 
-                Button {
+                ThemedButton {
                     text: "See newest release";
                     clicked => { root.see-release-clicked(); }
                 }
@@ -235,14 +197,15 @@ export component SettingsWindow inherits Window {
 
             SettingRow {
                 label: "Always on top";
-                reset-icon-size: root.font-size * 1.2px;
+                default-value: "Off";
                 modified: root.keep-on-top;
                 reset => {
                     root.keep-on-top = false;
                     root.keep-on-top-changed(false);
                 }
 
-                Switch {
+                ThemedSwitch {
+                    label: "Always on top";
                     checked <=> root.keep-on-top;
                     toggled => { root.keep-on-top-changed(root.keep-on-top); }
                 }
