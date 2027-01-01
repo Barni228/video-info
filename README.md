@@ -10,6 +10,8 @@ It's cross-platform (macOS and Windows), built in Rust with
 [MediaInfo](https://mediaarea.net/en/MediaInfo) library under the hood
 to read the file.
 
+<img width="640" alt="Video Info showing the details of a 4K video" src="docs/screenshot.png">
+
 There is also a [web version](#web-version): drop a file on the page and
 see the same details, with nothing to install and nothing uploaded.
 
