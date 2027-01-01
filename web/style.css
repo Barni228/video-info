@@ -195,6 +195,17 @@ button[aria-pressed="true"]:hover {
     min-width: 5.5rem;
 }
 
+/* The key that does the same as the button it is on. */
+kbd {
+    margin-left: 0.25rem;
+    padding: 0.05rem 0.35rem;
+    border: 1px solid;
+    border-radius: 0.25rem;
+    font: inherit;
+    font-size: 0.75rem;
+    opacity: 0.6;
+}
+
 #problem {
     padding: 0.85rem;
 }
@@ -343,5 +354,10 @@ footer a:hover {
 @media (hover: none) {
     button.copy {
         opacity: 1;
+    }
+
+    /* Nor a keyboard, most likely. */
+    kbd {
+        display: none;
     }
 }
