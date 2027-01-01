@@ -323,6 +323,100 @@ impl Track {
         self.number("BitDepth")
     }
 
+    /// Which kinds of HDR the picture carries, e.g. `"Dolby Vision profile
+    /// 8.1, HDR10"`, or `None` for an ordinary one.
+    pub fn hdr(&self) -> Option<String> {
+        let formats = self.text("HDR_Format").unwrap_or_default();
+        let compatibility = self.text("HDR_Format_Compatibility").unwrap_or_default();
+        let transfer = self.text("transfer_characteristics").unwrap_or_default();
+
+        let mut kinds: Vec<String> = Vec::new();
+        if formats.contains("Dolby Vision") {
+            let profile = self.text("HDR_Format_String").and_then(|text| {
+                text.split(", ")
+                    .find_map(|part| part.strip_prefix("Profile "))
+            });
+            kinds.push(match profile {
+                Some(profile) => format!("Dolby Vision profile {profile}"),
+                None => "Dolby Vision".to_string(),
+            });
+        }
+        // HDR10+ builds on HDR10, so there is no need to name both.
+        if formats.contains("SMPTE ST 2094 App 4") || compatibility.contains("HDR10+") {
+            kinds.push("HDR10+".to_string());
+        } else if compatibility.contains("HDR10") {
+            kinds.push("HDR10".to_string());
+        }
+        if transfer.contains("HLG") {
+            kinds.push("HLG".to_string());
+        }
+
+        if !kinds.is_empty() {
+            return Some(kinds.join(", "));
+        }
+        // HDR all the same, but not of a kind recognized above.
+        match (formats, transfer) {
+            ("", "PQ") => Some("PQ".to_string()),
+            ("", _) => None,
+            (formats, _) => Some(formats.to_string()),
+        }
+    }
+
+    /// The color standard the picture follows, e.g. `"BT.2020, PQ, limited
+    /// range"`.
+    pub fn color(&self) -> Option<String> {
+        let primaries = self.text("colour_primaries");
+        let transfer = self
+            .text("transfer_characteristics")
+            .filter(|&transfer| primaries != Some(transfer));
+        // The range alone says nothing worth a row.
+        primaries.or(transfer)?;
+
+        let range = self
+            .text("colour_range")
+            .map(|range| format!("{} range", range.to_lowercase()));
+        let parts: Vec<&str> = [primaries, transfer, range.as_deref()]
+            .into_iter()
+            .flatten()
+            .collect();
+        Some(parts.join(", "))
+    }
+
+    /// The screen an HDR picture was made on, which is what it looks right
+    /// on: `"Display P3, 0.005 to 1000 nits"`.
+    pub fn mastering_display(&self) -> Option<String> {
+        let (min, max) = (
+            self.number("MasteringDisplay_Luminance_Min")?,
+            self.number("MasteringDisplay_Luminance_Max")?,
+        );
+        let range = format!("{min} to {max} nits");
+        Some(match self.text("MasteringDisplay_ColorPrimaries") {
+            Some(primaries) => format!("{primaries}, {range}"),
+            None => range,
+        })
+    }
+
+    /// How bright an HDR picture gets, in nits: its brightest pixel, and
+    /// its brightest frame on average. Zero means nobody measured it.
+    pub fn peak_brightness(&self) -> Option<String> {
+        let measured = |field| self.number(field).filter(|&nits| nits > 0.0);
+        let pixel = measured("MaxCLL")?;
+        Some(match measured("MaxFALL") {
+            Some(frame) => format!("{pixel} nits (frame average up to {frame})"),
+            None => format!("{pixel} nits"),
+        })
+    }
+
+    /// Whether this is sound stored exactly. Lossy formats have no bit
+    /// depth, whatever MediaInfo says: it gives 32 for AC-3.
+    pub fn is_lossless_audio(&self) -> bool {
+        self.kind == TrackKind::Audio
+            && (matches!(self.format(), Some("PCM" | "ALAC"))
+                || self
+                    .text("Compression_Mode")
+                    .is_some_and(|mode| mode.starts_with("Lossless")))
+    }
+
     /// Bits per second. The file's overall rate has a name of its own.
     pub fn bitrate_bps(&self) -> Option<f64> {
         self.number(match self.kind {
@@ -664,6 +758,92 @@ mod tests {
         assert_eq!(channels("8", Some("L R C LFE Ls Rs Lb Rb")), "7.1");
         assert_eq!(channels("4", Some("L R Ls Rs")), "4.0");
         assert_eq!(channels("6", None), "6 channels");
+    }
+
+    #[test]
+    fn names_the_kinds_of_hdr() {
+        let hdr = |fields: Value| {
+            let mut fields = fields;
+            fields["@type"] = "Video".into();
+            track(fields).hdr()
+        };
+        assert_eq!(
+            hdr(json!({
+                "HDR_Format": "SMPTE ST 2086", "HDR_Format_Compatibility": "HDR10",
+                "transfer_characteristics": "PQ",
+            })),
+            Some("HDR10".into())
+        );
+        assert_eq!(
+            hdr(json!({
+                "HDR_Format": "SMPTE ST 2094 App 4", "transfer_characteristics": "PQ",
+            })),
+            Some("HDR10+".into())
+        );
+        // What an iPhone records.
+        assert_eq!(
+            hdr(json!({
+                "HDR_Format": "Dolby Vision",
+                "HDR_Format_String": "Dolby Vision, Version 1.0, Profile 8.4, dvhe.08.04, \
+                                      BL+RPU, no metadata compression, HLG compatible",
+                "HDR_Format_Compatibility": "HLG",
+                "transfer_characteristics": "HLG",
+            })),
+            Some("Dolby Vision profile 8.4, HLG".into())
+        );
+        assert_eq!(
+            hdr(json!({
+                "HDR_Format": "Dolby Vision / SMPTE ST 2086",
+                "HDR_Format_Compatibility": "Blu-ray / HDR10",
+            })),
+            Some("Dolby Vision, HDR10".into())
+        );
+        assert_eq!(
+            hdr(json!({ "transfer_characteristics": "HLG" })),
+            Some("HLG".into())
+        );
+        assert_eq!(
+            hdr(json!({ "transfer_characteristics": "PQ" })),
+            Some("PQ".into())
+        );
+        assert_eq!(hdr(json!({ "transfer_characteristics": "BT.709" })), None);
+        assert_eq!(hdr(json!({})), None);
+    }
+
+    #[test]
+    fn describes_color_without_repeating_itself() {
+        let color = |primaries: Option<&str>, transfer: Option<&str>| {
+            track(json!({
+                "@type": "Video", "colour_primaries": primaries,
+                "transfer_characteristics": transfer, "colour_range": "Limited",
+            }))
+            .color()
+        };
+        assert_eq!(
+            color(Some("BT.2020"), Some("PQ")).unwrap(),
+            "BT.2020, PQ, limited range"
+        );
+        assert_eq!(
+            color(Some("BT.709"), Some("BT.709")).unwrap(),
+            "BT.709, limited range"
+        );
+        assert_eq!(color(None, None), None);
+    }
+
+    #[test]
+    fn describes_hdr_brightness() {
+        let video = track(json!({
+            "@type": "Video",
+            "MasteringDisplay_ColorPrimaries": "Display P3",
+            "MasteringDisplay_Luminance_Min": "0.0050",
+            "MasteringDisplay_Luminance_Max": "1000",
+            "MaxCLL": "812", "MaxFALL": "0",
+        }));
+        assert_eq!(
+            video.mastering_display().unwrap(),
+            "Display P3, 0.005 to 1000 nits"
+        );
+        assert_eq!(video.peak_brightness().unwrap(), "812 nits");
     }
 
     #[test]

@@ -171,6 +171,10 @@ fn picture_rows(rows: &mut Rows, report: &Report, media: Media) {
     }
     rows.push_some("Pixel format", picture.pixel_format());
     rows.push_some("Bit depth", picture.bit_depth().map(human_bit_depth));
+    rows.push_some("Color", picture.color());
+    rows.push_some("HDR", picture.hdr());
+    rows.push_some("Mastering display", picture.mastering_display());
+    rows.push_some("Peak brightness", picture.peak_brightness());
     rows.push_some("Video bitrate", picture.bitrate_bps().map(human_bitrate));
 }
 
@@ -188,22 +192,64 @@ fn describe_cover_art(cover: &Track) -> Option<String> {
     }
 }
 
+/// The sound. One track gets a row for each detail; several get a row
+/// each, or they would fill the window.
 fn audio_rows(rows: &mut Rows, report: &Report, media: Media) {
-    let Some(audio) = report.first_of(TrackKind::Audio) else {
-        // A picture format has no sound track to be missing.
-        if media == Media::Movie {
-            rows.push("Audio", "No audio stream found");
+    let tracks: Vec<&Track> = report.tracks_of(TrackKind::Audio).collect();
+    match tracks[..] {
+        [] => {
+            // A picture format has no sound track to be missing.
+            if media == Media::Movie {
+                rows.push("Audio", "No audio stream found");
+            }
         }
-        return;
-    };
+        [audio] => {
+            rows.push_some("Audio codec", audio.codec());
+            rows.push_some("Audio language", audio.language());
+            rows.push_some("Sample rate", audio.sample_rate_hz().map(human_sample_rate));
+            rows.push_some("Channels", audio.channels());
+            rows.push_some("Audio bit depth", audio_bit_depth(audio));
+            rows.push_some("Audio bitrate", audio.bitrate_bps().map(human_bitrate));
+        }
+        _ => {
+            for (index, audio) in tracks.into_iter().enumerate() {
+                rows.push(format!("Audio track {}", index + 1), describe_audio(audio));
+            }
+        }
+    }
+}
 
-    rows.push_some("Audio codec", audio.codec());
-    rows.push_some(
-        "Sample rate",
-        audio.sample_rate_hz().map(|hz| format!("{hz} Hz")),
-    );
-    rows.push_some("Channels", audio.channels());
-    rows.push_some("Audio bitrate", audio.bitrate_bps().map(human_bitrate));
+/// e.g. `AAC LC, Stereo, 48000 Hz, 192 kb/s (English) - Commentary`,
+/// dropping whichever parts the file doesn't carry.
+fn describe_audio(audio: &Track) -> String {
+    let codec = audio.codec().unwrap_or("Unknown format".into());
+    let details = [
+        Some(codec),
+        audio.channels(),
+        audio.sample_rate_hz().map(human_sample_rate),
+        audio_bit_depth(audio),
+        audio.bitrate_bps().map(human_bitrate),
+    ];
+    let details: Vec<String> = details.into_iter().flatten().collect();
+    with_language_and_title(details.join(", "), audio)
+}
+
+fn audio_bit_depth(audio: &Track) -> Option<String> {
+    audio
+        .bit_depth()
+        .filter(|_| audio.is_lossless_audio())
+        .map(human_bit_depth)
+}
+
+/// Adds what tells `track` apart from others of its kind.
+fn with_language_and_title(mut description: String, track: &Track) -> String {
+    if let Some(language) = track.language() {
+        description.push_str(&format!(" ({language})"));
+    }
+    if let Some(title) = track.title() {
+        description.push_str(&format!(" - {title}"));
+    }
+    description
 }
 
 fn subtitle_rows(rows: &mut Rows, report: &Report, media: Media) {
@@ -228,14 +274,8 @@ fn subtitle_rows(rows: &mut Rows, report: &Report, media: Media) {
 /// e.g. `SubRip (English) - Forced`, dropping whichever parts the file
 /// doesn't carry.
 fn describe_subtitle(subtitle: &Track) -> String {
-    let mut description = subtitle.codec().unwrap_or("Unknown format".into());
-    if let Some(language) = subtitle.language() {
-        description.push_str(&format!(" ({language})"));
-    }
-    if let Some(title) = subtitle.title() {
-        description.push_str(&format!(" - {title}"));
-    }
-    description
+    let codec = subtitle.codec().unwrap_or("Unknown format".into());
+    with_language_and_title(codec, subtitle)
 }
 
 fn chapter_rows(rows: &mut Rows, report: &Report) {
@@ -296,6 +336,10 @@ fn human_size(bytes: u64) -> String {
 /// reading them expect.
 fn human_bitrate(bits_per_sec: f64) -> String {
     format!("{:.0} kb/s", bits_per_sec / 1000.0)
+}
+
+fn human_sample_rate(hz: f64) -> String {
+    format!("{hz} Hz")
 }
 
 fn human_bit_depth(bits: f64) -> String {
@@ -417,6 +461,70 @@ mod tests {
             value_of(&with_cover, "Cover art").as_deref(),
             Some("600 x 600 (JPEG)")
         );
+    }
+
+    #[test]
+    fn every_audio_track_is_listed() {
+        let dubbed = report(json!([
+            { "@type": "General", "Format": "Matroska" },
+            { "@type": "Video", "Format": "HEVC" },
+            {
+                "@type": "Audio", "Format": "AC-3", "Channels": "6",
+                "ChannelLayout": "L R C LFE Ls Rs", "SamplingRate": "48000",
+                "BitRate": "448000", "BitDepth": "32", "Compression_Mode": "Lossy",
+                "Language": "en", "Language_String": "English",
+            },
+            {
+                "@type": "Audio", "Format": "FLAC", "Channels": "2",
+                "SamplingRate": "48000", "BitDepth": "24", "Compression_Mode": "Lossless",
+                "Language": "uk", "Language_String": "Ukrainian", "Title": "Dub",
+            },
+        ]));
+        assert_eq!(
+            value_of(&dubbed, "Audio track 1").as_deref(),
+            Some("AC-3, 5.1, 48000 Hz, 448 kb/s (English)")
+        );
+        assert_eq!(
+            value_of(&dubbed, "Audio track 2").as_deref(),
+            Some("FLAC, Stereo, 48000 Hz, 24-bit (Ukrainian) - Dub")
+        );
+        assert_eq!(value_of(&dubbed, "Audio codec"), None);
+    }
+
+    #[test]
+    fn a_lone_audio_track_gets_a_row_for_each_detail() {
+        let movie = report(json!([
+            { "@type": "General", "Format": "MP4" },
+            { "@type": "Video", "Format": "AVC" },
+            {
+                "@type": "Audio", "Format": "AAC", "SamplingRate": "44100",
+                "Language": "en", "Language_String": "English",
+            },
+        ]));
+        assert_eq!(value_of(&movie, "Audio codec").as_deref(), Some("AAC"));
+        assert_eq!(
+            value_of(&movie, "Audio language").as_deref(),
+            Some("English")
+        );
+        assert_eq!(value_of(&movie, "Audio track 1"), None);
+    }
+
+    #[test]
+    fn hdr_is_only_mentioned_when_there_is_any() {
+        let video = |transfer: &str| {
+            report(json!([
+                { "@type": "General", "Format": "Matroska" },
+                {
+                    "@type": "Video", "Format": "HEVC", "BitDepth": "10",
+                    "colour_primaries": "BT.2020", "transfer_characteristics": transfer,
+                },
+            ]))
+        };
+        let hdr = video("HLG");
+        assert_eq!(value_of(&hdr, "HDR").as_deref(), Some("HLG"));
+        assert_eq!(value_of(&hdr, "Color").as_deref(), Some("BT.2020, HLG"));
+        assert_eq!(value_of(&hdr, "Bit depth").as_deref(), Some("10-bit"));
+        assert!(!labels(&video("BT.709")).contains(&"HDR".to_string()));
     }
 
     #[test]

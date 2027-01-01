@@ -17,6 +17,9 @@ to read the file.
   mov, avi, webm, m4v, mpg, mpeg, flv, wmv, gif) and audio files (mp3,
   wav, flac, aac, m4a, ogg, opus, wma, aiff)
 - Container, video/audio/subtitle stream, and chapter details
+- Every audio track, with its language and title
+- HDR: Dolby Vision, HDR10+, HDR10 or HLG, along with the color standard
+  and how bright the picture gets
 - Shows only what's relevant to the file at hand — an audio file isn't
   asked about subtitles, a GIF isn't asked about its sound track, and
   album art is reported as cover art rather than as a video track
